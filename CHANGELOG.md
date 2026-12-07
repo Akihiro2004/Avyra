@@ -2,6 +2,39 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.8
+
+Right-click menus, a mini player and a tray icon for the desktop app, and lyrics from your own files everywhere.
+
+### Added
+
+- Right-click menus across the desktop app:
+  - Songs (lists, shelves, search, Up Next): Play, then everything in the song's ⋯ menu.
+  - Albums, playlists (in the sidebar too) and artists: Play, Shuffle, Play next, Add to queue, Download all, Open, Copy link.
+  - The player bar and the full-screen player: Play/Pause, Previous and Next above the song's menu.
+  - Text fields and selected text keep the usual Cut, Copy and Paste.
+- Mini player on desktop: a small window with the artwork, the song, Previous/Play/Next and a progress line. Pin it to float above other apps, and turn on lyrics to see the line being sung. Open it from the button beside Minimize or from the tray.
+- Tray icon on desktop. Left-click opens Avyra. Right-click controls playback without opening the window: the song, Play/Pause, Previous, Next, Shuffle, Repeat, Volume, Mini Player, Check for Updates and Quit. Hover it to see what's playing.
+- A small card when Avyra opens and a new version is out, with Update and Later.
+- Lyrics from your own files, on the phone, TV and desktop. Avyra reads the lyrics saved inside a song's tags, the same ones foobar2000 shows:
+  - MP3: `TXXX:LYRICS`, `SYLT` and `USLT`.
+  - FLAC, Ogg and Opus: `LYRICS`, `UNSYNCEDLYRICS` and `SYNCEDLYRICS`.
+  - M4A: `©lyr`.
+  - A `song.lrc` or `song.txt` saved next to `song.mp3`.
+  Timed lyrics are used straight away. Untimed words show until a lyrics provider finds timed ones.
+- Import lyrics for any song, streamed or local, from an `.lrc` or `.txt` file. Imported lyrics replace every provider until you remove them.
+  - Desktop: in the lyrics provider menu.
+  - Phone: in the player's ⋯ menu, as Import lyrics and Remove imported lyrics.
+- Sync each song's lyrics on its own: push them earlier or later when a provider is a little off.
+  - Desktop: the Sync button next to the lyrics provider picker. Steps are 0.1 s, or 0.5 s with Shift, and the arrow keys work.
+  - Phone: the Lyrics offset sheet now has This song and All songs. TV uses the same settings.
+- LRC files' `[offset:]` tag is honoured.
+
+### Changed
+
+- Desktop: the window works at any size. The player bar drops controls as it narrows instead of overlapping, and Lyrics and Up Next float above it in small windows.
+- Phone: Account & integrations moved into your profile page, as Integrations, with its own icon.
+
 ## 1.1.7
 
 Avyra Desktop (Windows) arrives, from the same releases as the phone.

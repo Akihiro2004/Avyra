@@ -8,6 +8,7 @@ import { formatDuration } from '@/components/music/links';
 import { autoplaySectionStart, upcomingUserQueueIndices, type QueueEntry } from '@/playback/queue/timeline';
 import { useTurnOnAutomix } from '@/shell/AutomixWarning';
 import { CROSSFADE_CHOICES, usePlayer } from '@/state/player';
+import { closeContextMenu, openContextMenu } from '@/state/contextMenu';
 
 // Circular buttons matching FullScreenPlayer's ╬ô├┐├Ñ and ╬ô├»┬╗ circles (key colour when AutoPlay is on).
 const circleButton =
@@ -55,6 +56,21 @@ function Row({
         onDropAt(at);
       }}
       onDoubleClick={() => jumpTo(at)}
+      onContextMenu={(e) =>
+        openContextMenu(e, {
+          kind: 'track',
+          track,
+          source: entry.source,
+          lead: (
+            <>
+              <MenuItem onSelect={() => (closeContextMenu(), jumpTo(at))}>Play Now</MenuItem>
+              <MenuItem destructive onSelect={() => (closeContextMenu(), removeAt(at))}>
+                Remove from Up Next
+              </MenuItem>
+            </>
+          ),
+        })
+      }
     >
       <div className="relative size-10">
         <Artwork src={track.thumbnail} displayWidth={40} radius="var(--radius-artwork-small)" />

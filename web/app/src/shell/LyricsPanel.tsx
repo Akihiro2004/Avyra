@@ -1,6 +1,6 @@
 // Registers <am-lyrics>.
 import '@uimaxbai/am-lyrics/am-lyrics.js';
-import { Check, ChevronDown, Languages, Minus, Settings2, Speech } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Languages, Minus, RotateCcw, Settings2, Speech, Timer } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { PillLoader } from '@/components/PillLoader';
 import { useCanvas } from '@/data/spotify/canvas';
@@ -9,12 +9,26 @@ import { getBridge } from '@/extension/bridge';
 import { Menu, MenuHeader, MenuItem, MenuSeparator } from '@/components/Menu';
 import { LyricClock } from '@/lyrics/clock';
 import { onUngrantedChange, ungrantedOrigins } from '@/lyrics/http';
-import type { LyricsResult, SourceState } from '@/lyrics/repository';
+import {
+  formatOffset,
+  isLocalSource,
+  LOCAL_SOURCE_LABELS,
+  OFFSET_LIMIT_MS,
+  setLyricsOffset,
+  useLyricsOffset,
+  useLyricsOffsets,
+} from '@/lyrics/local';
+import { forgetLyrics, type AnySourceId, type LyricsResult, type SourceState } from '@/lyrics/repository';
+import { queryClient } from '@/lib/queryClient';
+import { toast } from '@/state/toast';
 import { enabledSources } from '@/lyrics/settings';
 import { sourceById, type LyricsSourceId } from '@/lyrics/sources';
 import { useLyrics, useLyricsUi } from '@/lyrics/useLyrics';
 import { useIsDarkTheme } from '@/lib/usePageTint';
 import { getAudio, getPlayhead, usePlayer } from '@/state/player';
+
+/** A provider's name, or where lyrics on this computer came from. */
+const sourceLabel = (id: AnySourceId) => (isLocalSource(id) ? LOCAL_SOURCE_LABELS[id] : sourceById(id)?.label);
 import { LyricsSettings } from './LyricsSettings';
 
 type AmLyricsElement = HTMLElement & {
@@ -193,6 +207,11 @@ function LyricsView({
   const mixing = usePlayer((s) => s.mixing);
   const liveVideoId = usePlayer((s) => s.nowPlaying?.videoId);
   const videoId = trackId ?? liveVideoId;
+  // The listener's sync correction: the lyrics are shown at (media time − offset), so a
+  // positive offset holds them back. Read through a ref, so a nudge lands on the next frame.
+  const offset = useLyricsOffset(videoId);
+  const offsetRef = useRef(offset);
+  offsetRef.current = offset;
   const [elReady, setElReady] = useState(false);
   const [romanization, setRomanization] = useState(false);
   const [translation, setTranslation] = useState(false);
@@ -227,7 +246,7 @@ function LyricsView({
     }
     const onLineClick = (event: Event) => {
       const timestamp = (event as CustomEvent<{ timestamp: number }>).detail?.timestamp;
-      if (typeof timestamp === 'number') usePlayer.getState().seek(timestamp / 1000);
+      if (typeof timestamp === 'number') usePlayer.getState().seek(Math.max(0, timestamp + offsetRef.current) / 1000);
     };
     el.addEventListener('line-click', onLineClick);
     host.current?.append(el);
@@ -264,7 +283,7 @@ function LyricsView({
       }
       if (unmounted.signal.aborted || appliedTtml.current !== initialTtml) return;
       const initialSec = getPlayhead()?.sec ?? getAudio()?.currentTime ?? 0;
-      el.currentTime = Math.trunc(initialSec * 1000);
+      el.currentTime = Math.trunc(initialSec * 1000) - offsetRef.current;
       setElReady(true);
       if (full) {
         revealRaf = requestAnimationFrame(() => {
@@ -301,7 +320,7 @@ function LyricsView({
       await Promise.resolve(el.updateComplete);
       await Promise.resolve(el.updateComplete);
       if (cancelled || element.current !== el) return;
-      const ms = Math.trunc((getPlayhead()?.sec ?? getAudio()?.currentTime ?? 0) * 1000);
+      const ms = Math.trunc((getPlayhead()?.sec ?? getAudio()?.currentTime ?? 0) * 1000) - offsetRef.current;
       // Force _onTimeChanged even when restarting at 0ms from a previous track at 0ms.
       if (el.currentTime === ms) el.currentTime = -1;
       el.currentTime = ms;
@@ -329,7 +348,7 @@ function LyricsView({
     const audio = getAudio();
     if (!audio) {
       const held = getPlayhead();
-      if (held) el.currentTime = Math.trunc(held.sec * 1000);
+      if (held) el.currentTime = Math.trunc(held.sec * 1000) - offsetRef.current;
       return;
     }
     if (mixing) {
@@ -346,7 +365,7 @@ function LyricsView({
         const sec = getPlayhead()?.sec ?? last;
         if (sec < last - 0.15 || sec > last + 1) discontinuity++;
         last = sec;
-        el.currentTime = clock.frame(now, Math.trunc(sec * 1000), now, discontinuity);
+        el.currentTime = clock.frame(now, Math.trunc(sec * 1000), now, discontinuity) - offsetRef.current;
         frame = requestAnimationFrame(tick);
       };
       frame = requestAnimationFrame(tick);
@@ -358,14 +377,14 @@ function LyricsView({
     const tick = () => {
       const now = performance.now();
       // The reading and its stamp are taken together.
-      el.currentTime = clock.frame(now, Math.trunc(audio.currentTime * 1000), now, discontinuity);
+      el.currentTime = clock.frame(now, Math.trunc(audio.currentTime * 1000), now, discontinuity) - offsetRef.current;
       frame = requestAnimationFrame(tick);
     };
     const hold = () => {
       cancelAnimationFrame(frame);
       const ms = audio.currentTime * 1000;
       clock.hold(ms, performance.now());
-      el.currentTime = ms;
+      el.currentTime = ms - offsetRef.current;
     };
     const resume = () => {
       cancelAnimationFrame(frame);
@@ -390,6 +409,15 @@ function LyricsView({
       audio.removeEventListener('play', resume);
     };
   }, [elReady, deck, videoId, ttml, mixing, paused, status]);
+
+  // A nudge while paused moves the highlight at once; while playing, the next frame picks it up.
+  useEffect(() => {
+    const el = element.current;
+    if (!elReady || !el) return;
+    const audio = getAudio();
+    const sec = getPlayhead()?.sec ?? audio?.currentTime;
+    if (sec !== undefined && (!audio || audio.paused)) el.currentTime = Math.trunc(sec * 1000) - offset;
+  }, [offset, elReady]);
 
   // The library toggles these on itself; read the property back after the call
   // so the buttons stay in step with what the lyrics are actually showing.
@@ -467,7 +495,7 @@ function ProviderPicker({
   videoId: trackId,
   flushTop = false,
 }: {
-  current: LyricsSourceId | null;
+  current: AnySourceId | null;
   full: boolean;
   videoId?: string;
   flushTop?: boolean;
@@ -480,7 +508,35 @@ function ProviderPicker({
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [settings, setSettings] = useState(false);
   const close = useCallback(() => setAnchor(null), []);
-  const label = current ? sourceById(current)?.label : 'Lyrics';
+  const label = current ? sourceLabel(current) : 'Lyrics';
+  const [sync, setSync] = useState(false);
+  const offset = useLyricsOffset(videoId);
+  const [imported, setImported] = useState(false);
+  const lyricsFiles = desktop?.lyrics;
+  const openMenu = (target: HTMLElement) => {
+    setAnchor(target);
+    if (lyricsFiles && videoId) void lyricsFiles.imported(videoId).then((found) => setImported(!!found), () => setImported(false));
+  };
+  // Imported lyrics win the lookup, so a change sends it round again (and drops a hand-picked provider).
+  const relookup = () => {
+    forgetLyrics();
+    pick(videoId, null);
+    void queryClient.invalidateQueries({ queryKey: ['lyrics', videoId] });
+  };
+  const importLyrics = async () => {
+    if (!lyricsFiles || !videoId) return;
+    const found = await lyricsFiles.import(videoId).catch(() => null);
+    if (!found) return;
+    relookup();
+    toast('Lyrics imported for this song');
+  };
+  const removeImported = async () => {
+    if (!lyricsFiles || !videoId) return;
+    if (await lyricsFiles.removeImported(videoId).catch(() => false)) {
+      relookup();
+      toast('Imported lyrics removed');
+    }
+  };
 
   return (
     // Shown on hover: in full screen it sits quietly above the lines; in the
@@ -488,7 +544,7 @@ function ProviderPicker({
     <div
       className={
         full
-          ? 'flex items-center justify-between pb-1 opacity-0 transition-opacity duration-200 group-hover/panel:opacity-100 focus-within:opacity-100'
+          ? `relative flex items-center justify-between pb-1 opacity-0 transition-opacity duration-200 group-hover/panel:opacity-100 focus-within:opacity-100${sync ? ' !opacity-100' : ''}`
           : `pointer-events-none absolute inset-x-0 ${flushTop ? 'top-2' : PANEL_TOP} z-10 flex justify-center px-4 pt-1.5`
       }
     >
@@ -496,29 +552,62 @@ function ProviderPicker({
         className={
           full
             ? 'contents'
-            : 'liquid-glass relative flex items-center gap-1 rounded-pill p-1 opacity-0 scale-[0.98] transition-[opacity,scale] duration-200 ease-out group-hover/panel:pointer-events-auto group-hover/panel:opacity-100 group-hover/panel:scale-100 focus-within:pointer-events-auto focus-within:opacity-100 focus-within:scale-100'
+            : `liquid-glass relative flex items-center gap-1 rounded-pill p-1 opacity-0 scale-[0.98] transition-[opacity,scale] duration-200 ease-out group-hover/panel:pointer-events-auto group-hover/panel:opacity-100 group-hover/panel:scale-100 focus-within:pointer-events-auto focus-within:opacity-100 focus-within:scale-100${
+                sync ? ' !pointer-events-auto !opacity-100 !scale-100' : ''
+              }`
         }
       >
         <button
           className="inline-flex h-7 items-center gap-1 rounded-pill px-2.5 type-callout-emphasized text-secondary transition-colors hover:bg-quinary hover:text-primary"
           aria-haspopup="menu"
-          onClick={(e) => setAnchor(e.currentTarget)}
+          onClick={(e) => openMenu(e.currentTarget)}
         >
           <span>{label}</span>
           <ChevronDown size={14} />
         </button>
-        <button
-          className="grid size-7 place-items-center rounded-pill text-secondary transition-colors hover:bg-quinary hover:text-primary"
-          aria-label="Lyric settings"
-          onClick={() => setSettings(true)}
-        >
-          <Settings2 size={16} />
-        </button>
+        <div className="flex items-center">
+          <button
+            className={`inline-flex h-7 items-center gap-1 rounded-pill px-1.5 transition-colors hover:bg-quinary hover:text-primary ${
+              sync || offset ? 'text-primary' : 'text-secondary'
+            }`}
+            aria-label="Lyric sync"
+            aria-expanded={sync}
+            title="Sync lyrics with the song"
+            onClick={() => setSync((open) => !open)}
+          >
+            <Timer size={16} />
+            {offset !== 0 && <span className="type-caption-1-emphasized tabular-nums">{formatOffset(offset)}</span>}
+          </button>
+          <button
+            className="grid size-7 place-items-center rounded-pill text-secondary transition-colors hover:bg-quinary hover:text-primary"
+            aria-label="Lyric settings"
+            onClick={() => setSettings(true)}
+          >
+            <Settings2 size={16} />
+          </button>
+        </div>
+        {sync && videoId && <SyncControl videoId={videoId} full={full} onClose={() => setSync(false)} />}
         {anchor && (
           <Menu anchor={anchor} placement="below-start" onClose={close} label="Lyrics provider">
             <MenuItem checked={!picked} onSelect={() => (close(), pick(videoId, null))}>
               Best available
             </MenuItem>
+            {lyricsFiles && (imported || videoId.startsWith('src:local::')) && (
+              <>
+                <MenuSeparator />
+                <MenuHeader>On This Computer</MenuHeader>
+                {imported && (
+                  <MenuItem checked={picked === 'imported'} onSelect={() => (close(), pick(videoId, 'imported'))}>
+                    Imported
+                  </MenuItem>
+                )}
+                {videoId.startsWith('src:local::') && (
+                  <MenuItem checked={picked === 'file'} onSelect={() => (close(), pick(videoId, 'file'))}>
+                    From the file
+                  </MenuItem>
+                )}
+              </>
+            )}
             <MenuSeparator />
             <MenuHeader>Providers</MenuHeader>
             {enabledSources().map((id) => {
@@ -543,11 +632,92 @@ function ProviderPicker({
               );
             })}
             <MenuSeparator />
+            {lyricsFiles && (
+              <MenuItem onSelect={() => (close(), void importLyrics())}>Import Lyrics…</MenuItem>
+            )}
+            {lyricsFiles && imported && (
+              <MenuItem onSelect={() => (close(), void removeImported())}>Remove Imported Lyrics</MenuItem>
+            )}
+            <MenuItem onSelect={() => (close(), setSync(true))}>Adjust Sync…</MenuItem>
             <MenuItem onSelect={() => (close(), setSettings(true))}>Lyric Settings…</MenuItem>
           </Menu>
         )}
         {settings && <LyricsSettings onClose={() => setSettings(false)} />}
       </div>
+    </div>
+  );
+}
+
+const SYNC_STEP_MS = 100;
+
+/**
+ * Nudges this song's lyrics against the music, live: Earlier when the words
+ * come late, Later when they run ahead (the phone's Lyrics Offset, per song).
+ * It sits over the lines rather than in a dialog, so you watch them move.
+ * Shift-click moves half a second; the arrow keys work while it's open, Esc or the timer closes it.
+ */
+function SyncControl({ videoId, full, onClose }: { videoId: string; full: boolean; onClose: () => void }) {
+  const offset = useLyricsOffset(videoId);
+  const nudge = useCallback(
+    (by: number) => setLyricsOffset(videoId, (useLyricsOffsets.getState().byTrack[videoId] ?? 0) + by),
+    [videoId],
+  );
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const step = e.shiftKey ? 5 * SYNC_STEP_MS : SYNC_STEP_MS;
+      if (e.key === 'ArrowLeft') nudge(-step);
+      else if (e.key === 'ArrowRight') nudge(step);
+      else if (e.key === 'Escape') onClose();
+      else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [nudge, onClose]);
+  const button =
+    'inline-flex h-8 items-center gap-1 rounded-pill px-2.5 type-callout-emphasized text-primary transition-[background-color,scale] hover:bg-quinary active:scale-95 disabled:opacity-35';
+  return (
+    <div
+      className={`liquid-glass pointer-events-auto absolute top-full z-20 mt-2 flex items-center gap-0.5 rounded-pill p-1 opacity-100 ${
+        full ? 'right-0' : 'left-1/2 -translate-x-1/2'
+      }`}
+      role="group"
+      aria-label="Lyric sync"
+    >
+      <button
+        type="button"
+        className={button}
+        disabled={offset <= -OFFSET_LIMIT_MS}
+        title="Show the lyrics sooner (Shift: half a second)"
+        onClick={(e) => nudge(-(e.shiftKey ? 5 : 1) * SYNC_STEP_MS)}
+      >
+        <ChevronLeft size={16} strokeWidth={2.4} /> Earlier
+      </button>
+      <span className="min-w-[56px] text-center type-callout-emphasized tabular-nums text-primary" aria-live="polite">
+        {formatOffset(offset)}
+      </span>
+      <button
+        type="button"
+        className={button}
+        disabled={offset >= OFFSET_LIMIT_MS}
+        title="Show the lyrics later (Shift: half a second)"
+        onClick={(e) => nudge((e.shiftKey ? 5 : 1) * SYNC_STEP_MS)}
+      >
+        Later <ChevronRight size={16} strokeWidth={2.4} />
+      </button>
+      <span className="mx-0.5 h-5 w-px bg-white/15" aria-hidden="true" />
+      <button
+        type="button"
+        className="grid size-8 place-items-center rounded-pill text-secondary transition-colors hover:bg-quinary hover:text-primary disabled:opacity-35"
+        disabled={offset === 0}
+        aria-label="Reset sync"
+        title="Reset"
+        onClick={() => setLyricsOffset(videoId, 0)}
+      >
+        <RotateCcw size={15} />
+      </button>
     </div>
   );
 }
@@ -617,7 +787,7 @@ const fullSizes =
 type CommittedLyrics = {
   videoId: string;
   result: LyricsResult | null | undefined;
-  picked: LyricsSourceId | undefined;
+  picked: AnySourceId | undefined;
 };
 
 /**
@@ -739,7 +909,9 @@ export function LyricsPanel({
         )
       ) : displayPicked ? (
         <div className={empty}>
-          <p className={emptyTitle}>Not on {sourceById(displayPicked)?.label ?? 'this provider'}</p>
+          <p className={emptyTitle}>
+            {isLocalSource(displayPicked) ? `No lyrics ${displayPicked === 'file' ? 'in the file' : 'imported'}` : `Not on ${sourceById(displayPicked)?.label ?? 'this provider'}`}
+          </p>
           <p>This provider hasn’t got this song. Pick another, or Best available, in the list above.</p>
         </div>
       ) : (

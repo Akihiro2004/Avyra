@@ -1,5 +1,6 @@
-import { Minus, Square, X } from 'lucide-react';
+import { Minus, PictureInPicture2, Square, X } from 'lucide-react';
 import { desktop } from '@/desktop';
+import { miniPlayerAvailable, setMiniPlayer } from '@/state/miniPlayer';
 import { useCurrentPageTint } from '@/lib/usePageTint';
 
 /**
@@ -34,6 +35,11 @@ export function WindowControls() {
         } as React.CSSProperties
       }
     >
+      {miniPlayerAvailable() && (
+        <button className={btn} onClick={() => setMiniPlayer(true)} aria-label="Mini Player" title="Mini Player">
+          <PictureInPicture2 size={15} strokeWidth={1.5} />
+        </button>
+      )}
       <button className={btn} onClick={() => controls.minimize()} aria-label="Minimize">
         <Minus size={16} strokeWidth={1.5} />
       </button>

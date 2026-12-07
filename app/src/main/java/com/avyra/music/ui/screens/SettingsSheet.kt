@@ -501,25 +501,17 @@ fun SettingsScreen(
                 // What the row opens is the scrobbling screen, so the services it
                 // signs into are worth typing at this field even though none of
                 // them is named on the row itself.
-                row(accountTitle, "scrobbling", "last.fm", "listenbrainz") {
-                    val avatarUrl = account?.thumbnailUrl?.takeIf { signedIn }
-                    SettingsRow(
-                        icon = SfIcons.Person,
-                        iconContent = avatarUrl?.let { url ->
-                            {
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(ICON_SIZE).clip(CircleShape),
-                                )
-                            }
-                        },
-                        title = accountTitle,
-                        subtitle = account?.email?.takeIf { it.isNotBlank() }
-                            ?: stringResource(if (signedIn) R.string.signed_in else R.string.not_signed_in),
-                        onClick = onAccountScrobbling,
-                    )
+                // Opened from the profile card's page now (AccountsScreen), so the profile
+                // isn't drawn twice at the top of Settings; here only as a search answer.
+                if (searching) {
+                    row(accountTitle, "integrations", "scrobbling", "last.fm", "listenbrainz", "spotify", "discord") {
+                        SettingsRow(
+                            icon = SfIcons.Extension,
+                            title = accountTitle,
+                            subtitle = stringResource(R.string.integrations_subtitle),
+                            onClick = onAccountScrobbling,
+                        )
+                    }
                 }
                 // Sits with the account rather than with Playback: a party is up to
                 // five signed-in people, and being signed in is the whole of what

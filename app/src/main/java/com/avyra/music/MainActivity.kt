@@ -2250,6 +2250,24 @@ private fun AvyraApp(
                 .show()
         }
     }
+    // Import lyrics: the song the picker was opened for, across the round trip.
+    var importLyricsFor by remember { mutableStateOf<String?>(null) }
+    val lyricsFilePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { picked ->
+        val videoId = importLyricsFor
+        importLyricsFor = null
+        if (picked != null && videoId != null) {
+            scope.launch {
+                val ok = viewModel.importLyrics(videoId, picked)
+                Toast.makeText(
+                    context,
+                    context.getString(if (ok) R.string.lyrics_imported else R.string.lyrics_import_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -3282,6 +3300,7 @@ private fun AvyraApp(
                                     webSession = WebSessionMode.SIGN_IN
                                 },
                                 onSignOutAccount = { confirmSignOutAccount = it },
+                                onIntegrations = { navigator.push(AppRoute.AccountScrobbling) },
                                 contentPadding = listPadding,
                             )
                         } else if (pageRoute == AppRoute.AccountScrobbling) {
@@ -4954,6 +4973,25 @@ private fun AvyraApp(
                     {
                         songActions = null
                         showLyricsOffset = true
+                    }
+                } else {
+                    null
+                },
+                onImportLyrics = if (fromPlayer && !fromQueue) {
+                    {
+                        songActions = null
+                        importLyricsFor = song.videoId
+                        // .lrc has no registered MIME type on most phones, so every file is offered.
+                        lyricsFilePicker.launch(arrayOf("*/*"))
+                    }
+                } else {
+                    null
+                },
+                onRemoveImportedLyrics = if (fromPlayer && !fromQueue && viewModel.hasImportedLyrics(song.videoId)) {
+                    {
+                        songActions = null
+                        viewModel.removeImportedLyrics(song.videoId)
+                        Toast.makeText(context, context.getString(R.string.imported_lyrics_removed), Toast.LENGTH_SHORT).show()
                     }
                 } else {
                     null

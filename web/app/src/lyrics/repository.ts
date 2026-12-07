@@ -1,5 +1,6 @@
 import { isInstrumentalNotice, withBackgroundVocals, type LyricLine } from './model';
 import { lyricsGet } from './http';
+import { isLocalSource, LOCAL_SOURCE_LABELS, localLyrics, type LocalLyrics, type LocalSourceId } from './local';
 import type { Parsed } from './parse';
 import * as providers from './providers';
 import { enabledSources, useLyricsSettings } from './settings';
@@ -29,8 +30,11 @@ export interface LyricsTrack {
   album: string | null;
 }
 
+/** A provider, or lyrics from this computer (local.ts). */
+export type AnySourceId = LyricsSourceId | LocalSourceId;
+
 export interface LyricsResult {
-  source: LyricsSourceId;
+  source: AnySourceId;
   label: string;
   lines: LyricLine[];
   /** What am-lyrics renders: the provider's own TTML, or ours written from the lines. */
@@ -77,13 +81,39 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return Promise.race([promise, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
 }
 
+function localResult(found: LocalLyrics): LyricsResult {
+  return {
+    source: found.source,
+    label: LOCAL_SOURCE_LABELS[found.source],
+    lines: found.lines,
+    ttml: found.ttml ?? writeTtml(found.lines),
+    wordSynced: found.lines.some((l) => l.words.length),
+    synced: found.lines.some((l) => l.timeMs > 0 || l.words.length),
+  };
+}
+
 export interface LookupOptions {
   /** Ask this one provider only: the panel's provider picker. */
-  only?: LyricsSourceId;
+  only?: AnySourceId;
   onSource?: (source: LyricsSourceId, state: SourceState) => void;
 }
 
-export async function lookupLyrics(track: LyricsTrack, { only, onSource }: LookupOptions = {}): Promise<LyricsResult | null> {
+export async function lookupLyrics(track: LyricsTrack, options: LookupOptions = {}): Promise<LyricsResult | null> {
+  const { only } = options;
+  // This computer first, as foobar2000 does: imported lyrics are the listener's choice and always win;
+  // a Local Music file's own timed lyrics end the lookup, its plain words stand in until a provider has timing.
+  const local = only && !isLocalSource(only) ? null : await localLyrics(track.videoId).catch(() => null);
+  const mine = local ? localResult(local) : null;
+  if (only && isLocalSource(only)) return mine?.source === only ? mine : null;
+  if (mine && (mine.source === 'imported' || mine.synced)) return mine;
+  const found = await lookupOnline(track, { ...options, only: only as LyricsSourceId | undefined });
+  return mine && !found?.synced ? mine : found;
+}
+
+async function lookupOnline(
+  track: LyricsTrack,
+  { only, onSource }: { only?: LyricsSourceId; onSource?: LookupOptions['onSource'] },
+): Promise<LyricsResult | null> {
   const sequence = only ? [only] : enabledSources();
   if (!sequence.length) return null;
   const { preferSyllables } = useLyricsSettings.getState();

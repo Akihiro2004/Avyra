@@ -58,6 +58,12 @@ contextBridge.exposeInMainWorld('avyraDesktop', {
     removeFolder: (folder: string) => ipcRenderer.invoke('avyra-library:remove-folder', folder),
     reveal: (videoId: string) => ipcRenderer.invoke('avyra-library:reveal', videoId),
   },
+  lyrics: {
+    file: (videoId: string) => ipcRenderer.invoke('avyra-lyrics:file', videoId),
+    imported: (videoId: string) => ipcRenderer.invoke('avyra-lyrics:imported', videoId),
+    import: (videoId: string) => ipcRenderer.invoke('avyra-lyrics:import', videoId),
+    removeImported: (videoId: string) => ipcRenderer.invoke('avyra-lyrics:remove-imported', videoId),
+  },
   cache: {
     put: (videoId: string, extension: string, bytes: Uint8Array) => ipcRenderer.invoke('avyra-cache:put', videoId, extension, bytes),
     stats: () => ipcRenderer.invoke('avyra-cache:stats'),
@@ -74,16 +80,12 @@ contextBridge.exposeInMainWorld('avyraDesktop', {
     get: () => ipcRenderer.invoke('avyra-playback:get'),
     set: (state: unknown) => ipcRenderer.invoke('avyra-playback:set', state),
     saveNow: (state: unknown) => ipcRenderer.send('avyra-playback:save-now', state),
-    updateThumbar: (state: {
-      hasTrack: boolean;
-      playing: boolean;
-      hasNext: boolean;
-      shuffle: boolean;
-      repeat: 'off' | 'all' | 'one';
-    }) => ipcRenderer.send('avyra-playback:thumbar', state),
-    onThumbarAction: (callback: (action: 'toggleShuffle' | 'previous' | 'togglePlay' | 'next' | 'cycleRepeat') => void) => {
-      const handler = (_event: unknown, action: 'toggleShuffle' | 'previous' | 'togglePlay' | 'next' | 'cycleRepeat') =>
-        callback(action);
+    // The taskbar buttons and the tray menu (title, artist, volume and the mini player are the tray's).
+    updateThumbar: (state: unknown) => ipcRenderer.send('avyra-playback:thumbar', state),
+    onThumbarAction: (callback: (action: string) => void) => {
+      const handler = (_event: unknown, action: unknown) => {
+        if (typeof action === 'string') callback(action);
+      };
       ipcRenderer.on('avyra-playback:thumbar-action', handler);
       return () => ipcRenderer.removeListener('avyra-playback:thumbar-action', handler);
     },
@@ -96,6 +98,7 @@ contextBridge.exposeInMainWorld('avyraDesktop', {
   window: {
     state: () => ipcRenderer.invoke('avyra-window:state'),
     setFullScreen: (on: boolean) => ipcRenderer.invoke('avyra-window:set-fullscreen', on),
+    setMini: (options: { on: boolean; onTop: boolean; lyrics: boolean }) => ipcRenderer.invoke('avyra-window:set-mini', options),
     onStateChange: (callback: (state: { maximized: boolean; fullscreen: boolean }) => void) => {
       const handler = (_event: unknown, value: { maximized: boolean; fullscreen: boolean }) => callback(value);
       ipcRenderer.on('avyra-desktop:window-state', handler);

@@ -625,6 +625,15 @@ object AppSettings {
     val lyricsOffsetMs = MutableStateFlow(0)
 
     /**
+     * The listener's sync fix for the song whose lyrics are up, on top of
+     * [lyricsOffsetMs]: one provider runs early on one song and late on the
+     * next, so a single global shift can't fix both. Same sign as the global.
+     */
+    val songLyricsOffsetMs = MutableStateFlow(0)
+    private var lyricsSongId: String? = null
+    private val songLyricsOffsets = LinkedHashMap<String, Int>()
+
+    /**
      * Which language the lyrics translate button translates *into*.
      *
      * Blank — the default — means "whatever the app is set to", and is stored
@@ -1207,6 +1216,10 @@ object AppSettings {
         lyricsBlur.value = prefs.getBoolean(KEY_LYRICS_BLUR, true)
         lyricsOffsetMs.value = prefs.getInt(KEY_LYRICS_OFFSET_MS, 0)
             .coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
+        runCatching {
+            val saved = org.json.JSONObject(prefs.getString(KEY_SONG_LYRICS_OFFSETS, "{}").orEmpty())
+            saved.keys().forEach { id -> songLyricsOffsets[id] = saved.optInt(id) }
+        }
         translationLanguage.value = prefs.getString(KEY_TRANSLATION_LANGUAGE, "").orEmpty()
         if (highPerformanceMode.value) {
             reduceAnimation.value = false
@@ -1849,6 +1862,22 @@ object AppSettings {
         if (lyricsOffsetMs.value == normalized) return
         lyricsOffsetMs.value = normalized
         prefs.edit().putInt(KEY_LYRICS_OFFSET_MS, normalized).apply()
+    }
+
+    /** Which song [songLyricsOffsetMs] speaks for: the one whose lyrics were just loaded. */
+    fun setLyricsSong(videoId: String?) {
+        lyricsSongId = videoId
+        songLyricsOffsetMs.value = videoId?.let(songLyricsOffsets::get) ?: 0
+    }
+
+    fun setSongLyricsOffsetMs(value: Int) {
+        val id = lyricsSongId ?: return
+        val normalized = value.coerceIn(MIN_SONG_LYRICS_OFFSET_MS, MAX_SONG_LYRICS_OFFSET_MS)
+        songLyricsOffsetMs.value = normalized
+        songLyricsOffsets.remove(id)
+        if (normalized != 0) songLyricsOffsets[id] = normalized // newest last, so the oldest go first when full
+        while (songLyricsOffsets.size > MAX_SONG_LYRICS_OFFSETS) songLyricsOffsets.remove(songLyricsOffsets.keys.first())
+        prefs.edit().putString(KEY_SONG_LYRICS_OFFSETS, org.json.JSONObject(songLyricsOffsets as Map<*, *>).toString()).apply()
     }
 
     /** Blank restores "follow the app language"; see [translationLanguage]. */
@@ -2532,6 +2561,9 @@ object AppSettings {
 
     const val MIN_LYRICS_OFFSET_MS = -5_000
     const val MAX_LYRICS_OFFSET_MS = 5_000
+    const val MIN_SONG_LYRICS_OFFSET_MS = -10_000
+    const val MAX_SONG_LYRICS_OFFSET_MS = 10_000
+    private const val MAX_SONG_LYRICS_OFFSETS = 500
 
     const val DEFAULT_UPGRADE_LENGTH_SLACK_SECONDS = 5
     const val MIN_UPGRADE_LENGTH_SLACK_SECONDS = 0
@@ -2625,6 +2657,7 @@ object AppSettings {
     private const val KEY_PROGRESSIVE_BLUR = "progressive_blur"
     private const val KEY_LYRICS_BLUR = "lyrics_blur"
     private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
+    private const val KEY_SONG_LYRICS_OFFSETS = "song_lyrics_offsets"
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"
     private const val KEY_ANIMATED_CANVAS = "animated_canvas"
     private const val KEY_CANVAS_OVER_CELLULAR = "canvas_over_cellular"

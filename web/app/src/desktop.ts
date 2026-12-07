@@ -42,6 +42,12 @@ export interface LocalLibrary {
   scanning: boolean;
 }
 
+/** Lyrics on this computer (web/desktop/src/lyricsFiles.ts): imported, a sidecar .lrc, or the song's tags. */
+export interface LocalLyricsFile {
+  text: string;
+  from: 'imported' | 'sidecar' | 'tags';
+}
+
 /** The desktop app's updater (web/desktop/src/updater.ts): GitHub releases, checked by SHA-256. */
 export interface UpdateState {
   current: string;
@@ -71,9 +77,15 @@ interface DesktopWindow {
   state(): Promise<{ maximized: boolean; fullscreen: boolean }>;
   setFullScreen(on: boolean): Promise<boolean>;
   onStateChange?(callback: (state: { maximized: boolean; fullscreen: boolean }) => void): () => void;
+  /** The mini player: the window shrunk to a small player, floating above other apps when [onTop]. */
+  setMini?(options: { on: boolean; onTop: boolean; lyrics: boolean }): Promise<{ mini: boolean; onTop: boolean } | null>;
 }
 
-export type ThumbarAction = 'toggleShuffle' | 'previous' | 'togglePlay' | 'next' | 'cycleRepeat';
+/**
+ * From the taskbar buttons and the tray menu: the five transport actions,
+ * plus `repeat:off|all|one`, `volume:<0..1>`, `toggleMute` and `toggleMini`.
+ */
+export type ThumbarAction = string;
 
 export interface ThumbarState {
   hasTrack: boolean;
@@ -81,6 +93,12 @@ export interface ThumbarState {
   hasNext: boolean;
   shuffle: boolean;
   repeat: 'off' | 'all' | 'one';
+  /** For the tray's menu and tooltip. */
+  title: string;
+  artist: string;
+  volume: number;
+  muted: boolean;
+  mini: boolean;
 }
 
 interface DesktopApi {
@@ -119,6 +137,12 @@ interface DesktopApi {
     addFolder(): Promise<LocalLibrary | null>;
     removeFolder(folder: string): Promise<LocalLibrary | null>;
     reveal(videoId: string): Promise<boolean>;
+  };
+  lyrics?: {
+    file(videoId: string): Promise<LocalLyricsFile | null>;
+    imported(videoId: string): Promise<LocalLyricsFile | null>;
+    import(videoId: string): Promise<LocalLyricsFile | null>;
+    removeImported(videoId: string): Promise<boolean>;
   };
   cache?: {
     put(videoId: string, extension: string, bytes: Uint8Array): Promise<boolean>;

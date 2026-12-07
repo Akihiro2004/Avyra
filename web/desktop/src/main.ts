@@ -1,7 +1,7 @@
 // First: the `browser` global the extension's lib code expects.
 import { chromeUserAgent, EXTENSION_ORIGIN, extensionStorage, setTabsHost } from './browserShim';
 
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, session } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, session } from 'electron';
 import { existsSync, statSync } from 'node:fs';
 import { join, normalize, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +13,7 @@ import { LYRIC_ORIGINS } from '../../extension/lib/lyricHosts';
 import { installRules } from '../../extension/lib/rules';
 import { installEngine, type RequestContext } from './dnr';
 import { releaseMemoryWhileHidden } from './memory';
-import { closeToTray, flushDesktopSettings, onSessionEnd, settingsNow, setUpTray } from './tray';
+import { closeToTray, flushDesktopSettings, onSessionEnd, settingsNow, setUpTray, updateTrayPlayback } from './tray';
 import { setUpThumbar, type ThumbarController } from './thumbar';
 import { ensureAppFolders } from './appPaths';
 import {
@@ -33,6 +33,7 @@ import {
   setCacheLimit,
 } from './downloads';
 import { libraryAddFolder, libraryGet, libraryRemoveFolder, libraryReveal, libraryScan } from './localLibrary';
+import { fileLyrics, importedLyrics, importLyrics, removeImportedLyrics } from './lyricsFiles';
 import { configFlush, configGet, configSet } from './configStore';
 import { playbackFlush, playbackGet, playbackSaveNow, playbackSet } from './playbackStore';
 import { browserWindows, closeBrowserWindow, openBrowserWindow, openExternally, opensInApp } from './windows';
@@ -294,6 +295,24 @@ function createMainWindow(): void {
     else openExternally(url);
     return { action: 'deny' };
   });
+  // Song, album and app menus are the page's own; here only text fields and selected text get the system's edit menu.
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const { isEditable, selectionText, editFlags } = params;
+    if (!isEditable && !selectionText.trim()) return;
+    const items: Electron.MenuItemConstructorOptions[] = isEditable
+      ? [
+          { role: 'undo', enabled: editFlags.canUndo },
+          { role: 'redo', enabled: editFlags.canRedo },
+          { type: 'separator' },
+          { role: 'cut', enabled: editFlags.canCut },
+          { role: 'copy', enabled: editFlags.canCopy },
+          { role: 'paste', enabled: editFlags.canPaste },
+          { type: 'separator' },
+          { role: 'selectAll' },
+        ]
+      : [{ role: 'copy' }, { role: 'selectAll' }];
+    Menu.buildFromTemplate(items).popup({ window: mainWindow ?? undefined });
+  });
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (originOf(url) === PAGE_ORIGIN) return;
     event.preventDefault();
@@ -317,6 +336,58 @@ function createMainWindow(): void {
 
   void mainWindow.loadURL(`${PAGE_ORIGIN}/`);
   if (DEV) mainWindow.webContents.openDevTools({ mode: 'detach' });
+}
+
+// ---- Mini player -------------------------------------------------------------------
+
+const NORMAL_MIN = { width: 760, height: 560 } as const;
+const MINI_MIN = { width: 300, height: 88 } as const;
+const MINI_SIZE = { width: 380, compact: 112, lyrics: 300 } as const;
+let normalBounds: Electron.Rectangle | null = null;
+// ponytail: the mini player's place is remembered for this run only; persist it if people ask.
+let miniBounds: Electron.Rectangle | null = null;
+
+/**
+ * Turns the window into the mini player and back (Apple Music's MiniPlayer):
+ * the page stays the one playing, so nothing about playback moves. [onTop]
+ * floats it above other apps; [lyrics] gives it room for a few lines.
+ */
+function setMini(options: unknown): { mini: boolean; onTop: boolean } | null {
+  const window = mainWindow;
+  if (!window || window.isDestroyed()) return null;
+  const o = (options ?? {}) as { on?: unknown; onTop?: unknown; lyrics?: unknown };
+  const on = !!o.on;
+  const onTop = on && !!o.onTop;
+  if (on) {
+    if (!normalBounds) {
+      if (window.isFullScreen()) window.setFullScreen(false);
+      if (window.isMaximized()) window.unmaximize();
+      normalBounds = window.getBounds();
+    } else {
+      miniBounds = window.getBounds();
+    }
+    const height = o.lyrics ? MINI_SIZE.lyrics : MINI_SIZE.compact;
+    const area = screen.getDisplayMatching(miniBounds ?? normalBounds).workArea;
+    const width = miniBounds?.width ?? MINI_SIZE.width;
+    // Bottom-right of the screen the first time, out of the way; after that, where it was left.
+    const x = miniBounds?.x ?? area.x + area.width - width - 24;
+    const bottom = miniBounds ? miniBounds.y + miniBounds.height : area.y + area.height - 24;
+    window.setMinimumSize(MINI_MIN.width, MINI_MIN.height);
+    window.setMaximizable(false);
+    window.setFullScreenable(false);
+    window.setBounds({ x, y: Math.max(area.y, bottom - height), width, height });
+    miniBounds = window.getBounds();
+    window.setAlwaysOnTop(onTop, 'floating');
+  } else if (normalBounds) {
+    miniBounds = window.getBounds();
+    window.setAlwaysOnTop(false);
+    window.setMaximizable(true);
+    window.setFullScreenable(true);
+    window.setMinimumSize(NORMAL_MIN.width, NORMAL_MIN.height);
+    window.setBounds(normalBounds);
+    normalBounds = null;
+  }
+  return { mini: on, onTop };
 }
 
 /** Brings the window back: from the tray, the dock, or launching Avyra again. */
@@ -370,6 +441,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('avyra-library:add-folder', (event) => (fromPage(event) ? libraryAddFolder(mainWindow) : null));
   ipcMain.handle('avyra-library:remove-folder', (event, folder: unknown) => (fromPage(event) ? libraryRemoveFolder(folder) : null));
   ipcMain.handle('avyra-library:reveal', (event, videoId: unknown) => (fromPage(event) ? libraryReveal(videoId) : false));
+  // Lyrics on this computer: a song's own (sidecar .lrc, tags) and imported ones (lyricsFiles.ts).
+  ipcMain.handle('avyra-lyrics:file', (event, videoId: unknown) => (fromPage(event) ? fileLyrics(videoId) : null));
+  ipcMain.handle('avyra-lyrics:imported', (event, videoId: unknown) => (fromPage(event) ? importedLyrics(videoId) : null));
+  ipcMain.handle('avyra-lyrics:import', (event, videoId: unknown) => (fromPage(event) ? importLyrics(mainWindow, videoId) : null));
+  ipcMain.handle('avyra-lyrics:remove-imported', (event, videoId: unknown) => (fromPage(event) ? removeImportedLyrics(videoId) : false));
   ipcMain.handle('avyra-cache:put', (event, videoId: unknown, extension: unknown, bytes: unknown) =>
     fromPage(event) ? putCached(videoId, extension, bytes) : false,
   );
@@ -396,8 +472,13 @@ app.whenReady().then(async () => {
   // Windows taskbar hover controls (Previous / Play-Pause / Next).
   thumbar = setUpThumbar(() => mainWindow);
   ipcMain.on('avyra-playback:thumbar', (event, state: unknown) => {
-    if (fromPage(event)) thumbar?.update(state);
+    if (!fromPage(event)) return;
+    thumbar?.update(state);
+    updateTrayPlayback(state);
   });
+
+  // Mini player: the same window, shrunk to a small player that can float above other apps.
+  ipcMain.handle('avyra-window:set-mini', (event, options: unknown) => (fromPage(event) ? setMini(options) : null));
 
   // Window full screen, backed by the OS (Windows API) rather than the page's
   // document.fullscreenElement, so it remembers and restores the windowed bounds.

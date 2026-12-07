@@ -172,6 +172,9 @@ fun SongActionsMenu(
     onCopyLog: (() -> Unit)? = null,
     /** Opens the timing control offered only by the main player's menu. */
     onLyricsOffset: (() -> Unit)? = null,
+    /** Picks a .lrc/.txt to use as this song's lyrics; the player's menu only. */
+    onImportLyrics: (() -> Unit)? = null,
+    onRemoveImportedLyrics: (() -> Unit)? = null,
     /**
      * Opens the Automix mix popup on the next transition. Null hides the row —
      * the player passes one only while Automix is on.
@@ -418,6 +421,12 @@ fun SongActionsMenu(
                     accent = palette.accent,
                     onClick = it,
                 )
+            }
+            onImportLyrics?.let {
+                ActionRow(SfIcons.Notes, stringResource(R.string.import_lyrics), accent = palette.accent, onClick = it)
+            }
+            onRemoveImportedLyrics?.let {
+                ActionRow(SfIcons.Trash, stringResource(R.string.remove_imported_lyrics), accent = palette.accent, onClick = it)
             }
             // Last: the one row here nobody reaches for by accident.
             onCopyLog?.let {

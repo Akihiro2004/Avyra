@@ -58,6 +58,13 @@
     </string-array>
     <string name="lyrics_not_available">Lyrics not available</string>
     <string name="lyrics_offset_description">Positive values show lyrics later</string>
+    <string name="lyrics_offset_this_song">This song</string>
+    <string name="lyrics_offset_all_songs">All songs</string>
+    <string name="import_lyrics">Import lyrics</string>
+    <string name="remove_imported_lyrics">Remove imported lyrics</string>
+    <string name="lyrics_imported">Lyrics imported</string>
+    <string name="lyrics_import_failed">No lyrics found in that file</string>
+    <string name="imported_lyrics_removed">Imported lyrics removed</string>
     <string name="lyrics_offset_reset">Reset</string>
     <string name="lyrics_provider_current">Current provider</string>
     <string name="lyrics_provider_fetching">Fetching lyrics…</string>

@@ -84,12 +84,30 @@ object EmbeddedLyrics {
      */
     internal fun linesOf(raw: String): List<LyricLine>? {
         val synced = LrcLib.parseLrc(raw).takeIf { lines -> lines.any { it.text.isNotBlank() } }
-        if (synced != null) return synced
+        // LRC's `[offset:+500]`: positive shows every line that much sooner.
+        if (synced != null) return OFFSET_TAG.find(raw)?.groupValues?.get(1)?.toLongOrNull()
+            ?.let { offset -> synced.map { it.shiftedBy(-offset) } } ?: synced
         // An LRC header with no stamped lines under it (`[ar:…]`, `[ti:…]`,
         // `[length:…]`) is metadata, not words to sing.
         return raw.lineSequence().map { it.trim() }
             .filter { it.isNotEmpty() && !LRC_ID_TAG.matches(it) }
             .map { LyricLine(0L, it) }.toList().ifEmpty { null }
+    }
+
+    internal fun LyricLine.shiftedBy(ms: Long): LyricLine {
+        fun at(t: Long) = (t + ms).coerceAtLeast(0L)
+        return copy(
+            timeMs = at(timeMs),
+            sungUntilMs = sungUntilMs?.let(::at),
+            words = words.map { w ->
+                w.copy(
+                    startMs = at(w.startMs),
+                    endMs = at(w.endMs),
+                    syllables = w.syllables.map { it.copy(startMs = at(it.startMs), endMs = at(it.endMs)) },
+                )
+            },
+            background = background?.shiftedBy(ms),
+        )
     }
 
     /**
@@ -102,7 +120,87 @@ object EmbeddedLyrics {
     /** The raw LRC text for the file, preferring this app's word-timed field. */
     private fun read(context: Context, uri: Uri): String? =
         sidecar(uri.path.takeIf { uri.scheme == "file" })
+            ?: runCatching { lrcBeside(context, uri) }.getOrNull()
             ?: open(context, uri)?.use { fromBytes(it.readAtMost(MAX_TAG_BYTES)) }
+
+    // ---- Sidecar beside a local song --------------------------------------------
+
+    /**
+     * `song.lrc` (or `.txt`) in the song's folder, as foobar2000, Poweramp and
+     * every LRC download tool pair them. Read straight from disk where the
+     * app may (Android 12 and older, or a file path), else through the music
+     * folder the listener picked in Settings, whose grant covers every file in it.
+     */
+    private fun lrcBeside(context: Context, uri: Uri): String? {
+        val path = (if (uri.scheme == "file") uri.path else mediaPath(context, uri)) ?: return null
+        val audio = File(path)
+        val base = audio.nameWithoutExtension
+        val folder = audio.parentFile ?: return null
+        folder.listFiles()?.let { items ->
+            for (ext in SIDECAR_EXTENSIONS) {
+                val found = items.firstOrNull { it.name.equals(base + ext, ignoreCase = true) } ?: continue
+                if (found.length() in 1..MAX_TAG_BYTES.toLong()) return decodeText(found.readBytes()).takeIf { it.isNotBlank() }
+            }
+            // Android 13+ lists only media files to a media permission, so a miss here still tries the grant.
+        }
+        val tree = com.avyra.music.data.settings.AppSettings.localMusicFolderUri.value.takeIf { it.isNotBlank() } ?: return null
+        val treeUri = Uri.parse(tree)
+        val volume = android.provider.DocumentsContract.getTreeDocumentId(treeUri).substringBefore(':')
+        val root = if (volume.equals("primary", ignoreCase = true)) "/storage/emulated/0/" else "/storage/$volume/"
+        if (!path.startsWith(root)) return null
+        val relative = path.removePrefix(root).substringBeforeLast('/')
+        // ponytail: no folder listing through the grant, so only these spellings; listChildDocuments if people ask.
+        for (name in SIDECAR_EXTENSIONS.flatMap { listOf(base + it, base + it.uppercase()) }) {
+            val document = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, "$volume:$relative/$name")
+            val bytes = runCatching { context.contentResolver.openInputStream(document)?.use { it.readAtMost(MAX_TAG_BYTES) } }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) return decodeText(bytes).takeIf { it.isNotBlank() }
+        }
+        return null
+    }
+
+    private fun mediaPath(context: Context, uri: Uri): String? =
+        context.contentResolver.query(uri, arrayOf(android.provider.MediaStore.MediaColumns.DATA), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** A lyrics file's text: UTF-16 with a BOM, UTF-8, else Windows-1252 (an old LRC saved in a local code page). */
+    internal fun decodeText(bytes: ByteArray): String {
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        return runCatching {
+            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().removePrefix("﻿")
+        }.getOrElse { String(bytes, charset("windows-1252")) }
+    }
+
+    // ---- Imported -------------------------------------------------------------
+
+    private fun importedFile(context: Context, videoId: String): File {
+        val hash = java.security.MessageDigest.getInstance("SHA-1").digest(videoId.toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(24)
+        return File(File(context.filesDir, "lyrics"), "$hash.lyrics")
+    }
+
+    /** Lyrics the listener imported for [videoId] (any song, streamed or local), parsed. */
+    suspend fun imported(context: Context, videoId: String): List<LyricLine>? = withContext(Dispatchers.IO) {
+        val file = importedFile(context, videoId)
+        if (!file.isFile) return@withContext null
+        runCatching { file.readText() }.getOrNull()?.let(::linesOf)?.withBackgroundVocals()
+    }
+
+    fun hasImported(context: Context, videoId: String): Boolean = importedFile(context, videoId).isFile
+
+    /** Copies the picked file in as [videoId]'s lyrics. False when it is empty, too big or not text. */
+    suspend fun import(context: Context, videoId: String, from: Uri): Boolean = withContext(Dispatchers.IO) {
+        val bytes = runCatching { context.contentResolver.openInputStream(from)?.use { it.readAtMost(MAX_TAG_BYTES + 1) } }.getOrNull()
+        if (bytes == null || bytes.isEmpty() || bytes.size > MAX_TAG_BYTES) return@withContext false
+        val text = decodeText(bytes).trim()
+        if (text.isEmpty() || linesOf(text) == null) return@withContext false
+        val file = importedFile(context, videoId)
+        file.parentFile?.mkdirs()
+        file.writeText(text)
+        true
+    }
+
+    fun removeImported(context: Context, videoId: String): Boolean = importedFile(context, videoId).delete()
 
     /**
      * The `lyrics.lrc` written next to the offline package playlist at [path].
@@ -143,6 +241,7 @@ object EmbeddedLyrics {
             head.startsWith(MATROSKA_MAGIC) -> matroska(head)
             head.isMp4() -> mp4(head)
             head.startsWith(ID3_MAGIC) -> id3(head)
+            head.startsWith(OGG_MAGIC) -> ogg(head)
             else -> null
         }
         return found?.takeIf { it.isNotBlank() }
@@ -291,20 +390,52 @@ object EmbeddedLyrics {
         val vendor = u32() ?: return null
         pos += vendor
         val count = u32() ?: return null
+        var timed: String? = null
         var plain: String? = null
         repeat(count.coerceAtMost(4_096)) {
-            val length = u32() ?: return plain
-            if (length < 0 || pos + length > end) return plain
+            val length = u32() ?: return timed ?: plain
+            if (length < 0 || pos + length > end) return timed ?: plain
             val entry = String(bytes, pos, length, Charsets.UTF_8)
             pos += length
             val name = entry.substringBefore('=').uppercase()
             val value = entry.substringAfter('=', "")
-            // This app's own field wins outright; the standard one is held in
+            // This app's own field wins outright; the standard ones are held in
             // case it turns out to be the only one there.
             if (name in WORD_LYRICS_FIELDS && value.isNotBlank()) return value
-            if (name == "LYRICS" && plain == null && value.isNotBlank()) plain = value
+            // LYRICS, or Mp3tag's UNSYNCEDLYRICS / SYNCEDLYRICS: timed text before plain.
+            if (LYRICS_DESCRIPTION.matches(name) && value.isNotBlank()) {
+                if (TIMED.containsMatchIn(value)) { if (timed == null) timed = value } else if (plain == null) plain = value
+            }
         }
-        return plain
+        return timed ?: plain
+    }
+
+    // ---- Ogg Vorbis / Opus --------------------------------------------------
+
+    /**
+     * The comment header of an Ogg Vorbis or Opus file, read as FLAC's is.
+     * It is the second packet and often spans pages (a cover makes it big), so
+     * the first pages' payloads are joined back together before it is looked for.
+     */
+    private fun ogg(bytes: ByteArray): String? {
+        val packets = ByteArrayOutputStream()
+        var pos = 0
+        while (pos + 27 <= bytes.size && bytes.copyOfRange(pos, pos + 4).contentEquals(OGG_MAGIC)) {
+            val segments = bytes[pos + 26].toInt() and 0xFF
+            val dataAt = pos + 27 + segments
+            if (dataAt > bytes.size) break
+            var length = 0
+            for (i in 0 until segments) length += bytes[pos + 27 + i].toInt() and 0xFF
+            if (dataAt + length > bytes.size) break
+            packets.write(bytes, dataAt, length)
+            pos = dataAt + length
+        }
+        val joined = packets.toByteArray()
+        OGG_COMMENT_MARKERS.forEach { marker ->
+            val at = joined.indexOf(marker, 0, joined.size) ?: return@forEach
+            return vorbisComment(joined, at + marker.size, joined.size)
+        }
+        return null
     }
 
     // ---- Matroska / WebM ----------------------------------------------------
@@ -385,8 +516,15 @@ object EmbeddedLyrics {
     // ---- MP3 (ID3v2) ---------------------------------------------------------
 
     /**
-     * The first `USLT` frame's text (`ULT` in ID3v2.2): the lyrics field every
-     * MP3 tagger writes, and the one other players read (#1020).
+     * The lyrics in an MP3's ID3v2 tag, from whichever frame holds them:
+     *
+     *  - `TXXX:LYRICS` (and `UNSYNCEDLYRICS` / `SYNCEDLYRICS`): what foobar2000
+     *    shows as `<LYRICS>` and Mp3tag writes, often LRC with its stamps;
+     *  - `SYLT`, the standard synced frame, stamped in milliseconds;
+     *  - `USLT` (`ULT` in v2.2), the plain lyrics field every tagger writes (#1020).
+     *
+     * Taggers leave several copies side by side, so the first *timed* text
+     * wins, then SYLT, then the first plain text.
      *
      * ponytail: v2.4's per-frame unsynchronisation and compression flags are
      * not undone; such a frame reads as no lyrics, as every MP3 did before.
@@ -405,7 +543,8 @@ object EmbeddedLyrics {
         }
         val idLength = if (major == 2) 3 else 4
         val headerLength = if (major == 2) 6 else 10
-        val wanted = if (major == 2) "ULT" else "USLT"
+        var plain: String? = null
+        var synced: String? = null
         while (at in 0..bytes.size - headerLength) {
             if (bytes[at] == 0.toByte()) break // padding
             val id = String(bytes, at, idLength, Charsets.ISO_8859_1)
@@ -417,32 +556,85 @@ object EmbeddedLyrics {
             }
             val body = at + headerLength
             if (size <= 0 || body + size > bytes.size) break
-            if (id == wanted) usltText(bytes, body, body + size)?.let { return it }
+            val text = when (id) {
+                "USLT", "ULT" -> usltText(bytes, body, body + size)
+                "TXXX", "TXX" -> txxxLyrics(bytes, body, body + size)
+                "SYLT", "SLT" -> { if (synced == null) synced = syltText(bytes, body, body + size); null }
+                else -> null
+            }
+            if (text != null) {
+                if (TIMED.containsMatchIn(text)) return text
+                if (plain == null) plain = text
+            }
             at = body + size
         }
-        return null
+        return synced ?: plain
+    }
+
+    private fun charsetOf(encoding: Byte): java.nio.charset.Charset? = when (encoding.toInt()) {
+        0 -> Charsets.ISO_8859_1
+        1 -> Charsets.UTF_16
+        2 -> Charsets.UTF_16BE
+        3 -> Charsets.UTF_8
+        else -> null
+    }
+
+    /** Where the text terminated at or after [from] ends, past its terminator; [until] when it never does. */
+    private fun pastTerminator(bytes: ByteArray, from: Int, until: Int, wide: Boolean): Int {
+        var at = from
+        while (at < until) {
+            if (!wide && bytes[at] == 0.toByte()) return at + 1
+            if (wide && at + 1 < until && bytes[at] == 0.toByte() && bytes[at + 1] == 0.toByte()) return at + 2
+            at += if (wide) 2 else 1
+        }
+        return until
     }
 
     /** encoding, three-letter language, a terminated description, then the lyrics. */
     private fun usltText(bytes: ByteArray, from: Int, until: Int): String? {
         if (until - from < 5) return null
-        val charset = when (bytes[from].toInt()) {
-            0 -> Charsets.ISO_8859_1
-            1 -> Charsets.UTF_16
-            2 -> Charsets.UTF_16BE
-            3 -> Charsets.UTF_8
-            else -> return null
-        }
-        val wide = charset == Charsets.UTF_16 || charset == Charsets.UTF_16BE
-        var at = from + 4
-        // Skip the description up to and past its terminator.
-        while (at < until) {
-            if (!wide && bytes[at] == 0.toByte()) { at += 1; break }
-            if (wide && at + 1 < until && bytes[at] == 0.toByte() && bytes[at + 1] == 0.toByte()) { at += 2; break }
-            at += if (wide) 2 else 1
-        }
+        val charset = charsetOf(bytes[from]) ?: return null
+        val at = pastTerminator(bytes, from + 4, until, charset != Charsets.ISO_8859_1 && charset != Charsets.UTF_8)
         if (at >= until) return null
         return String(bytes, at, until - at, charset).trimEnd('\u0000').takeIf { it.isNotBlank() }
+    }
+
+    /** A `TXXX` frame's value when its description names lyrics: encoding, description, value. */
+    private fun txxxLyrics(bytes: ByteArray, from: Int, until: Int): String? {
+        if (until - from < 2) return null
+        val charset = charsetOf(bytes[from]) ?: return null
+        val wide = charset != Charsets.ISO_8859_1 && charset != Charsets.UTF_8
+        val valueAt = pastTerminator(bytes, from + 1, until, wide)
+        val name = String(bytes, from + 1, valueAt - from - 1, charset).trimEnd('\u0000').trim()
+        if (!LYRICS_DESCRIPTION.matches(name) || valueAt >= until) return null
+        return String(bytes, valueAt, until - valueAt, charset).trimEnd('\u0000').takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * A `SYLT` frame as LRC: encoding, language, stamp format, content type, a
+     * terminated description, then (terminated text, 4-byte stamp) pairs.
+     * Only millisecond stamps (format 2); MPEG-frame stamps need the bitrate.
+     */
+    internal fun syltText(bytes: ByteArray, from: Int, until: Int): String? {
+        if (until - from < 7 || bytes[from + 4].toInt() != 2) return null
+        val charset = charsetOf(bytes[from]) ?: return null
+        val wide = charset != Charsets.ISO_8859_1 && charset != Charsets.UTF_8
+        var at = pastTerminator(bytes, from + 6, until, wide)
+        val out = StringBuilder()
+        while (at < until) {
+            val textEnd = pastTerminator(bytes, at, until, wide)
+            if (textEnd + 4 > until) break
+            val text = String(bytes, at, textEnd - at, charset).trimEnd('\u0000').replace(Regex("[\r\n]+"), " ").trim()
+            val ms = readU32(bytes, textEnd)
+            if (text.isNotEmpty()) out.append(lrcStamp(ms)).append(text).append('\n')
+            at = textEnd + 4
+        }
+        return out.toString().takeIf { it.isNotBlank() }
+    }
+
+    private fun lrcStamp(ms: Long): String {
+        val cs = ms / 10
+        return "[%02d:%02d.%02d]".format(cs / 6000, cs / 100 % 60, cs % 100)
     }
 
     private fun syncsafe(b: ByteArray, off: Int): Int =
@@ -498,7 +690,17 @@ object EmbeddedLyrics {
     private const val FLAC_VORBIS_COMMENT = 4
     private val FLAC_MAGIC = "fLaC".toByteArray(Charsets.US_ASCII)
     private val ID3_MAGIC = "ID3".toByteArray(Charsets.US_ASCII)
+    private val SIDECAR_EXTENSIONS = listOf(".lrc", ".txt")
+    private val OGG_MAGIC ="OggS".toByteArray(Charsets.US_ASCII)
+    private val OGG_COMMENT_MARKERS = listOf(
+        "OpusTags".toByteArray(Charsets.US_ASCII),
+        byteArrayOf(3) + "vorbis".toByteArray(Charsets.US_ASCII),
+    )
     private val LRC_ID_TAG = Regex("""\[[A-Za-z#]+:[^\]]*]""")
+    private val OFFSET_TAG = Regex("""(?im)^\s*\[offset:\s*([+-]?\d+)\s*]""")
+    private val TIMED = Regex("""\[\d{1,2}:\d{2}[.:]\d{2,3}]""")
+    /** foobar2000's LYRICS, Mp3tag's UNSYNCEDLYRICS / SYNCEDLYRICS, and ffmpeg's USLT. */
+    private val LYRICS_DESCRIPTION = Regex("""(?i)(?:un)?(?:synced)?lyrics(?:-\w+)?|uslt""")
     private val MATROSKA_MAGIC = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
     private val DATA_ATOM = "data".toByteArray(Charsets.ISO_8859_1)
     private val LYR_ATOM = byteArrayOf(0xA9.toByte()) + "lyr".toByteArray(Charsets.ISO_8859_1)

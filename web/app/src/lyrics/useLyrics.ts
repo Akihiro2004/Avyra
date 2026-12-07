@@ -3,15 +3,15 @@ import { create } from 'zustand';
 import { usePlayer } from '@/state/player';
 import { queryClient } from '@/lib/queryClient';
 import { onGranted } from './http';
-import { forgetLyrics, lookupLyrics, type LyricsResult, type SourceState } from './repository';
+import { forgetLyrics, lookupLyrics, type AnySourceId, type LyricsResult, type SourceState } from './repository';
 import { useLyricsSettings } from './settings';
 import type { LyricsSourceId } from './sources';
 
 /** Per track: the provider the user picked in the panel, and how each provider's search went. */
 interface LyricsUi {
-  picked: Record<string, LyricsSourceId>;
+  picked: Record<string, AnySourceId>;
   states: Record<string, Partial<Record<LyricsSourceId, SourceState>>>;
-  pick: (videoId: string, source: LyricsSourceId | null) => void;
+  pick: (videoId: string, source: AnySourceId | null) => void;
 }
 
 export const useLyricsUi = create<LyricsUi>()((set) => ({

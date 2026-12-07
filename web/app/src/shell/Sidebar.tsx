@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react';
 import { MdOutlineExtension } from 'react-icons/md';
 import { useLocation, useNavigate } from 'react-router';
 import { PrefetchLink, PrefetchNavLink } from '@/components/PrefetchLink';
+import { openItemMenu } from '@/components/music/Lockups';
 import { LogoMark } from '@/components/icons/LogoMark';
 import {
   AlbumsIcon,
@@ -158,7 +159,7 @@ function LibraryNav({ onNavigate }: { onNavigate: () => void }) {
         {playlists.data?.map((playlist) => {
           const isCurrent = isQueueSourceCurrent(activeSource, 'playlist', playlist.id);
           return (
-            <li key={playlist.id}>
+            <li key={playlist.id} onContextMenu={openItemMenu(playlist)}>
               <SectionNavLink to={hrefFor(playlist) ?? '/library/playlists'} className={item} onNavigate={onNavigate}>
                 <span className={icon}>
                   <ListMusic size={17} strokeWidth={1.8} />

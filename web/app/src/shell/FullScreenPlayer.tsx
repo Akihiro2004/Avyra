@@ -15,6 +15,7 @@ import {
 import { ExplicitBadge } from '@/components/music/ExplicitBadge';
 import { PillLoader } from '@/components/PillLoader';
 import { TrackMenu } from '@/components/music/TrackMenu';
+import { openContextMenu } from '@/state/contextMenu';
 import { PlayerShortcuts } from '@/components/music/PlayerShortcuts';
 import { albumHref } from '@/components/music/links';
 import { MotionArtwork } from '@/components/music/MotionArtwork';
@@ -872,7 +873,11 @@ export function FullScreenPlayer() {
           }
           aria-label="Player"
         >
-          <div ref={artSlotRef} className={`w-(--art)${column ? ' max-md:hidden' : ''}${theater ? ' hidden' : ''}`}>
+          <div
+            ref={artSlotRef}
+            className={`w-(--art)${column ? ' max-md:hidden' : ''}${theater ? ' hidden' : ''}`}
+            onContextMenu={track ? (e) => openContextMenu(e, { kind: 'track', track, nowPlaying: true }) : undefined}
+          >
             <div ref={artFlyRef} className="origin-center">
               {/* Shrinks a touch while paused, as Apple's does. Beside a column, a music video plays here at 16:9. */}
               <div
@@ -930,7 +935,10 @@ export function FullScreenPlayer() {
           <div data-fs-controls className="will-change-[transform,opacity]">
             <div className={`flex items-center gap-3${theater ? '' : ' mt-[clamp(20px,3.2vh,32px)]'}${column ? ' max-md:mt-0' : ''}`}>
             {/* As the mini player's: the title opens the album, each credited name its artist. */}
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div
+              className="flex min-w-0 flex-1 flex-col gap-0.5"
+              onContextMenu={track ? (e) => openContextMenu(e, { kind: 'track', track, nowPlaying: true }) : undefined}
+            >
               <div className="flex min-w-0 items-center">
                 <PageLink
                   className={`min-w-0 max-w-full self-start truncate type-[600_17px/22px] ${pageLink}`}

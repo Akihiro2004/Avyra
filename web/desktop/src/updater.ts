@@ -15,7 +15,7 @@ import { app, dialog, net, type WebContents } from 'electron';
 declare const __UPDATE_API_URL__: string;
 
 const API_URL = __UPDATE_API_URL__ || 'https://api.github.com/repos/Akihiro2004/Avyra/releases/latest';
-const FIRST_CHECK_MS = 30_000;
+const FIRST_CHECK_MS = 5_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 
 interface Release {

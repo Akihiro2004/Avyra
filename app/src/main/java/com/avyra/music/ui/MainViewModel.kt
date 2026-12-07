@@ -406,6 +406,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val key = lyricsLookupKey(
             videoId, sources, AppSettings.lyricsSourceOrder.value, AppSettings.prioritizeSyllableSync.value,
         )
+        AppSettings.setLyricsSong(videoId)
+        reloadLyrics = { loadLyrics(videoId, title, artist, durationMs, album, localUri) }
         if (lyricsFor == key) return
         // The duration lands a beat after the track, and a database match needs
         // it. Turned away here rather than inside the job below: claiming the
@@ -446,6 +448,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // untimed (an MP3's USLT nearly always is), and ending the lookup
             // on them would cost every such file the synced lyrics it got
             // before the file's own words were read at all.
+            // Lyrics the listener imported for this song beat everything: they chose them.
+            EmbeddedLyrics.imported(getApplication(), videoId)?.let { imported ->
+                _lyrics.value = imported
+                _lyricsSource.value = null
+                _lyricsChecked.value = true
+                return@launch
+            }
             var embeddedPlain: List<LyricLine>? = null
             if (localUri != null) {
                 EmbeddedLyrics.forUri(getApplication(), localUri)?.let { embedded ->
@@ -486,6 +495,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             _lyricsChecked.value = true
         }
+    }
+
+    private var reloadLyrics: (() -> Unit)? = null
+
+    fun hasImportedLyrics(videoId: String): Boolean = EmbeddedLyrics.hasImported(getApplication(), videoId)
+
+    /** Keeps the picked .lrc/.txt as [videoId]'s lyrics and shows them. False when it held no lyrics. */
+    suspend fun importLyrics(videoId: String, file: android.net.Uri): Boolean {
+        val ok = EmbeddedLyrics.import(getApplication(), videoId, file)
+        if (ok && currentLyricsRequest?.videoId == videoId) relookupLyrics()
+        return ok
+    }
+
+    fun removeImportedLyrics(videoId: String) {
+        if (EmbeddedLyrics.removeImported(getApplication(), videoId) && currentLyricsRequest?.videoId == videoId) relookupLyrics()
+    }
+
+    private fun relookupLyrics() {
+        lyricsFor = null
+        reloadLyrics?.invoke()
     }
 
     /**

@@ -21,6 +21,10 @@ import { PlayerBar } from './PlayerBar';
 import { SidePanel } from './SidePanel';
 import { Sidebar } from './Sidebar';
 import { WindowControls } from './WindowControls';
+import { MiniPlayer } from './MiniPlayer';
+import { UpdateNotice } from './UpdateNotice';
+import { ContextMenuHost } from './ContextMenuHost';
+import { useMiniPlayer } from '@/state/miniPlayer';
 import { AudioPipelineDialog } from './AudioPipelineDialog';
 import { SongInfoDialog } from './SongInfoDialog';
 import { Toaster } from '@/components/Toaster';
@@ -62,6 +66,8 @@ export function AppShell() {
   const extension = useExtension();
   const bannerDismissed = useUi((s) => s.installBannerDismissed);
   const dismissBanner = useUi((s) => s.dismissInstallBanner);
+  // The mini player covers the window; the app stays mounted under it, so coming back finds every page as it was.
+  const mini = useMiniPlayer((s) => s.mini);
   const fullScreen = useUi((s) => s.fullScreen);
   const [fullScreenMounted, setFullScreenMounted] = useState(fullScreen);
   if (fullScreen && !fullScreenMounted) setFullScreenMounted(true);
@@ -128,7 +134,13 @@ export function AppShell() {
   }
 
   return (
-    <div className="grid h-full grid-rows-[minmax(0,1fr)_auto]">
+    <>
+    {mini && (
+      <div className="fixed inset-0 z-(--z-modal)">
+        <MiniPlayer />
+      </div>
+    )}
+    <div className={`grid h-full grid-rows-[minmax(0,1fr)_auto] ${mini ? 'invisible' : ''}`}>
       {/* Frameless window drag region for the desktop app. */}
       {config.desktop && (
         <div
@@ -173,7 +185,10 @@ export function AppShell() {
       <AudioPipelineDialog />
       <SongInfoDialog />
       <Toaster />
+      <UpdateNotice />
+      {!mini && <ContextMenuHost />}
     </div>
+    </>
   );
 }
 

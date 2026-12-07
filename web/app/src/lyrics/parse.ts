@@ -392,6 +392,35 @@ function plain(content: string): LyricLine[] {
     .map((l) => line(0, l));
 }
 
+// ---- [offset:] (LRC's own sync correction) ------------------------------------------------------
+
+const OFFSET_TAG = /^\s*\[offset:\s*([+-]?\d+)\s*\]/im;
+
+/** An LRC's `[offset:±ms]`: by the format, + shows the lyrics sooner. 0 when there is none. */
+export function lrcOffsetMs(lrc: string): number {
+  const value = Number(OFFSET_TAG.exec(lrc)?.[1] ?? 0);
+  return Number.isFinite(value) ? value : 0;
+}
+
+/** Every time in [lines] moved by [ms] (negative is sooner), never before the start. */
+export function shiftLines(lines: LyricLine[], ms: number): LyricLine[] {
+  if (!ms) return lines;
+  const at = (t: number) => Math.max(0, t + ms);
+  const shift = (l: LyricLine): LyricLine => ({
+    ...l,
+    timeMs: at(l.timeMs),
+    sungUntilMs: l.sungUntilMs === null ? null : at(l.sungUntilMs),
+    words: l.words.map((w) => ({
+      ...w,
+      startMs: at(w.startMs),
+      endMs: at(w.endMs),
+      syllables: w.syllables.map((y) => ({ ...y, startMs: at(y.startMs), endMs: at(y.endMs) })),
+    })),
+    background: l.background ? shift(l.background) : null,
+  });
+  return lines.map(shift);
+}
+
 export interface Parsed {
   lines: LyricLine[];
   /** The original document, when it was TTML: am-lyrics renders it as is. */
@@ -413,7 +442,8 @@ export function parseProvider(raw: string): Parsed | null {
   else {
     lines = parseEnhancedLrc(content);
     if (!lines.length) lines = parseLrc(content);
-    if (!lines.length) lines = plain(content);
+    if (lines.length) lines = shiftLines(lines, -lrcOffsetMs(content));
+    else lines = plain(content);
   }
   return lines.some((l) => l.text.trim()) ? { lines, ttml } : null;
 }

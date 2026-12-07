@@ -57,6 +57,60 @@ class EmbeddedLyricsTest {
         assertEquals("слова песни", EmbeddedLyrics.fromBytes(id3(major = 3, encoding = 1, lyrics = "слова песни")))
     }
 
+    /** An ID3v2.3 tag of the given (id, body) frames. */
+    private fun id3v23(vararg frames: Pair<String, ByteArray>): ByteArray {
+        val all = frames.fold(ByteArray(0)) { acc, (id, body) ->
+            val s = body.size
+            acc + id.toByteArray() + byteArrayOf((s ushr 24).toByte(), (s ushr 16).toByte(), (s ushr 8).toByte(), s.toByte(), 0, 0) + body
+        }
+        return byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0) + syncsafe(all.size) + all
+    }
+
+    private fun u32(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
+
+    @Test
+    fun `foobar2000's TXXX LYRICS wins over a plain USLT and a SYLT beside it`() {
+        val plain = "first line\nsecond line"
+        val tag = id3v23(
+            "USLT" to byteArrayOf(3) + "eng".toByteArray() + byteArrayOf(0) + plain.toByteArray(),
+            "SYLT" to byteArrayOf(3) + "eng".toByteArray() + byteArrayOf(2, 1, 0) + "other".toByteArray() + byteArrayOf(0) + u32(1000),
+            "TXXX" to byteArrayOf(3) + "LYRICS".toByteArray() + byteArrayOf(0) + lrc.toByteArray(),
+        )
+        assertEquals(lrc, EmbeddedLyrics.fromBytes(tag))
+    }
+
+    @Test
+    fun `a millisecond SYLT reads as LRC, and beats plain words`() {
+        val tag = id3v23(
+            "USLT" to byteArrayOf(0) + "eng".toByteArray() + byteArrayOf(0) + "plain".toByteArray(),
+            "SYLT" to byteArrayOf(0) + "eng".toByteArray() + byteArrayOf(2, 1, 0) +
+                "first line".toByteArray() + byteArrayOf(0) + u32(1000) +
+                "second line".toByteArray() + byteArrayOf(0) + u32(65_430),
+        )
+        assertEquals("[00:01.00]first line\n[01:05.43]second line\n", EmbeddedLyrics.fromBytes(tag))
+    }
+
+    @Test
+    fun `a TXXX that is not lyrics is left alone`() {
+        val tag = id3v23("TXXX" to byteArrayOf(3) + "REPLAYGAIN_TRACK_GAIN".toByteArray() + byteArrayOf(0) + "-6 dB".toByteArray())
+        assertNull(EmbeddedLyrics.fromBytes(tag))
+    }
+
+    @Test
+    fun `an lrc offset tag shifts the lines`() {
+        val lines = EmbeddedLyrics.linesOf("[offset:+500]\n$lrc")!!.filter { it.text.isNotEmpty() }
+        assertEquals(listOf(500L, 4_500L), lines.map { it.timeMs })
+        val later = EmbeddedLyrics.linesOf("[offset:-250]\n$lrc")!!.filter { it.text.isNotEmpty() }
+        assertEquals(listOf(1_250L, 5_250L), later.map { it.timeMs })
+    }
+
+    @Test
+    fun `lyric files decode from UTF-8, UTF-16 and old code pages`() {
+        assertEquals("café", EmbeddedLyrics.decodeText("café".toByteArray()))
+        assertEquals("café", EmbeddedLyrics.decodeText(byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + "café".toByteArray(Charsets.UTF_16LE)))
+        assertEquals("café", EmbeddedLyrics.decodeText(byteArrayOf(0x63, 0x61, 0x66, 0xE9.toByte())))
+    }
+
     @Test
     fun `an mp3 without lyrics has none`() {
         assertNull(EmbeddedLyrics.fromBytes(byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0, 0, 0, 0, 16) + ByteArray(16)))

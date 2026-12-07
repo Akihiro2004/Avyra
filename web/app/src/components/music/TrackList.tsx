@@ -11,6 +11,7 @@ import { playList, playTrack, type ListContext } from './play';
 import { isTrackRowCurrent } from './nowPlayingMatch';
 import { PlayingIndicator } from './PlayingIndicator';
 import { TrackMenu } from './TrackMenu';
+import { openContextMenu } from '@/state/contextMenu';
 
 type Variant = 'album' | 'playlist';
 
@@ -116,6 +117,7 @@ function Row({ track, variant, position, fallbackArtwork, fallbackArtists, sourc
       data-unavailable={unavailable}
       title={unavailable === 'matching' ? 'Looking for this on YouTube Music…' : unavailable === 'missing' ? 'Not found on YouTube Music' : undefined}
       onDoubleClick={onPlay}
+      onContextMenu={unavailable ? undefined : (e) => openContextMenu(e, { kind: 'track', track, source, play: onPlay })}
     >
       <div className={`${cell} gap-3`}>
         <div className={`relative grid w-10 shrink-0 place-items-center${variant === 'playlist' ? ' ms-[7px]' : ''}`}>

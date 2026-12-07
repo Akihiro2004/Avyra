@@ -322,6 +322,9 @@ interface PlayerSettingsSource {
 
     fun setLastPlayerScreen(value: LastPlayerScreen)
     fun setLyricsOffsetMs(value: Int)
+    /** This song's own correction, added to [lyricsOffsetMs]. */
+    val songLyricsOffsetMs: StateFlow<Int> get() = noSongOffset
+    fun setSongLyricsOffsetMs(value: Int) {}
     /** Whether the mix popup is up, so the host lays out [smartMixPreview] for it. */
     fun setMixViewOpen(open: Boolean)
 }
@@ -330,11 +333,15 @@ interface PlayerSettingsSource {
 internal val PlayerSettings: PlayerSettingsSource
     get() = PlayerPlatform.host.settings
 
+private val noSongOffset: StateFlow<Int> = MutableStateFlow(0)
+
 private val defaultAutoMixArtwork: StateFlow<AutoMixArtworkPreferences> = MutableStateFlow(AutoMixArtworkPreferences())
 
 /** The lyric offset sheet's range, in milliseconds either way. */
 const val MIN_LYRICS_OFFSET_MS = -5_000
 const val MAX_LYRICS_OFFSET_MS = 5_000
+const val MIN_SONG_LYRICS_OFFSET_MS = -10_000
+const val MAX_SONG_LYRICS_OFFSET_MS = 10_000
 
 /** A system output level, 0..1, and the means to set it. */
 interface SystemVolume {

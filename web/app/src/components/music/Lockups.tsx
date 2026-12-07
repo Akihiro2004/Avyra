@@ -9,8 +9,14 @@ import { playTrack, toTrack } from './play';
 import { isMusicItemCurrent, isTrackRowCurrent } from './nowPlayingMatch';
 import { PlayingIndicator } from './PlayingIndicator';
 import { TrackMenu } from './TrackMenu';
+import { openContextMenu } from '@/state/contextMenu';
+import type { MouseEvent } from 'react';
 
 const isPlayable = (item: MusicItem) => item.kind === 'song' || item.kind === 'video';
+
+/** Right-click on a card: a song's menu, or the album/playlist/artist menu. */
+export const openItemMenu = (item: MusicItem) => (e: MouseEvent) =>
+  openContextMenu(e, isPlayable(item) ? { kind: 'track', track: toTrack(item), play: () => playTrack(item) } : { kind: 'item', item });
 
 /* Lockups (report §2). */
 const lockup = 'flex min-w-0 flex-col [contain:layout_style]';
@@ -105,7 +111,7 @@ function LockupArtwork({ item, width, aspect }: { item: MusicItem; width: number
 export function SquareLockup({ item, width = 220 }: { item: MusicItem; width?: number }) {
   const href = hrefFor(item);
   return (
-    <div className={lockup}>
+    <div className={lockup} onContextMenu={openItemMenu(item)}>
       <LockupArtwork item={item} width={Math.max(width, 280)} aspect={1} />
       <div className={caption}>
         <div className={title}>
@@ -129,7 +135,7 @@ export function SquareLockup({ item, width = 220 }: { item: MusicItem; width?: n
 /** 16:9 video lockup (report §2, type C). */
 export function VideoLockup({ item, width = 300 }: { item: MusicItem; width?: number }) {
   return (
-    <div className={lockup}>
+    <div className={lockup} onContextMenu={openItemMenu(item)}>
       <LockupArtwork item={item} width={width} aspect={16 / 9} />
       <div className={caption}>
         <div className={title}>
@@ -145,7 +151,7 @@ export function VideoLockup({ item, width = 300 }: { item: MusicItem; width?: nu
 /** Circular artist lockup (report §2, type H). */
 export function CircleLockup({ item, width = 160 }: { item: MusicItem; width?: number }) {
   return (
-    <PrefetchLink to={hrefFor(item) ?? '#'} className="group/circle flex min-w-0 flex-col items-center gap-2.5 [contain:layout_style]">
+    <PrefetchLink to={hrefFor(item) ?? '#'} onContextMenu={openItemMenu(item)} className="group/circle flex min-w-0 flex-col items-center gap-2.5 [contain:layout_style]">
       <Artwork src={item.thumbnail} displayWidth={Math.max(width, 280)} radius="50%" />
       <span className="max-w-full truncate text-center type-body group-hover/circle:underline">{item.title}</span>
     </PrefetchLink>
@@ -171,7 +177,7 @@ export function TrackLockup({ item, onPlay }: { item: MusicItem; onPlay?: () => 
   const onArtClick = () => (current ? togglePlay() : play());
   return (
     // 52px art column (40 + 12 gap), content, menu; 55px tall.
-    <div className="group/track grid h-[55px] grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 py-[7.5px] pr-3.5 pl-0 [contain:layout_style]">
+    <div onContextMenu={openItemMenu(item)} className="group/track grid h-[55px] grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-x-3 py-[7.5px] pr-3.5 pl-0 [contain:layout_style]">
       <button
         className="group/art relative w-10 rounded-artwork-sm"
         aria-label={playing ? `Pause ${item.title}` : `Play ${item.title}`}

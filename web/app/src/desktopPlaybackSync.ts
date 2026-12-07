@@ -6,6 +6,7 @@ import { useYtAuth, ytAuthSnapshot } from '@/extension/useYtAuth';
 import type { QueueSource } from '@/playback/queue/timeline';
 import { trackLog } from '@/playback/trackLog';
 import { getAudio, getPlayhead, isApplyingPrefetch, prefetchRestoredTrack, restoreLastPlayback, usePlayer } from '@/state/player';
+import { toggleMiniPlayer, useMiniPlayer } from '@/state/miniPlayer';
 
 const SAVE_INTERVAL_MS = 5_000;
 const RESYNC_MIN_INTERVAL_MS = 5_000;
@@ -227,6 +228,7 @@ export function useDesktopPlaybackSync(): void {
     const playbackApi = desktop?.playback;
     if (!playbackApi?.updateThumbar || !playbackApi?.onThumbarAction) return;
 
+    // Also the tray's menu and tooltip (web/desktop/src/tray.ts): the song, volume and mini player.
     const pushThumbar = () => {
       const s = usePlayer.getState();
       playbackApi.updateThumbar?.({
@@ -235,34 +237,55 @@ export function useDesktopPlaybackSync(): void {
         hasNext: s.index + 1 < s.queue.length || s.repeat !== 'off' || (s.autoplay && s.index >= 0),
         shuffle: s.shuffle,
         repeat: s.repeat,
+        title: s.nowPlaying?.title ?? '',
+        artist: s.nowPlaying?.artist ?? '',
+        volume: s.volume,
+        muted: s.muted,
+        mini: useMiniPlayer.getState().mini,
       });
     };
 
     pushThumbar();
     const unsubPlayer = usePlayer.subscribe((s, prev) => {
       if (
+        s.nowPlaying?.title !== prev.nowPlaying?.title ||
+        s.nowPlaying?.artist !== prev.nowPlaying?.artist ||
         (s.nowPlaying !== null) !== (prev.nowPlaying !== null) ||
         s.status !== prev.status ||
         s.index !== prev.index ||
         s.queue.length !== prev.queue.length ||
         s.repeat !== prev.repeat ||
         s.shuffle !== prev.shuffle ||
-        s.autoplay !== prev.autoplay
+        s.autoplay !== prev.autoplay ||
+        s.volume !== prev.volume ||
+        s.muted !== prev.muted
       ) {
         pushThumbar();
       }
     });
+    const unsubMini = useMiniPlayer.subscribe((s, prev) => s.mini !== prev.mini && pushThumbar());
 
     const unsubAction = playbackApi.onThumbarAction((action) => {
-      const { toggleShuffle, previous, togglePlay, next, cycleRepeat } = usePlayer.getState();
-      if (action === 'toggleShuffle') toggleShuffle();
-      else if (action === 'previous') previous();
-      else if (action === 'togglePlay') togglePlay();
-      else if (action === 'next') next();
-      else if (action === 'cycleRepeat') cycleRepeat();
+      const player = usePlayer.getState();
+      if (action === 'toggleShuffle') player.toggleShuffle();
+      else if (action === 'previous') player.previous();
+      else if (action === 'togglePlay') player.togglePlay();
+      else if (action === 'next') player.next();
+      else if (action === 'cycleRepeat') player.cycleRepeat();
+      else if (action === 'toggleMute') player.toggleMute();
+      else if (action === 'toggleMini') toggleMiniPlayer();
+      else if (action.startsWith('volume:')) {
+        const level = Number(action.slice('volume:'.length));
+        if (Number.isFinite(level)) player.setVolume(level);
+      } else if (action.startsWith('repeat:')) {
+        const want = action.slice('repeat:'.length);
+        // Off → all → one: at most two steps to any mode.
+        for (let i = 0; i < 3 && usePlayer.getState().repeat !== want; i++) usePlayer.getState().cycleRepeat();
+      }
     });
 
     return () => {
+      unsubMini();
       unsubPlayer();
       unsubAction();
     };

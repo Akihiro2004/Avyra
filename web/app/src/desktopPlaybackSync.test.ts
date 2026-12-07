@@ -240,12 +240,15 @@ describe('useDesktopPlaybackSync', () => {
       root.render(createElement(Harness, { tick: 1 }));
     });
 
-    expect(thumbarUpdates.at(-1)).toEqual({
+    expect(thumbarUpdates.at(-1)).toMatchObject({
       hasTrack: false,
       playing: false,
       hasNext: false,
       shuffle: false,
       repeat: 'off',
+      title: '',
+      artist: '',
+      mini: false,
     });
 
     await act(async () => {
@@ -270,12 +273,14 @@ describe('useDesktopPlaybackSync', () => {
       });
     });
 
-    expect(thumbarUpdates.at(-1)).toEqual({
+    expect(thumbarUpdates.at(-1)).toMatchObject({
       hasTrack: true,
       playing: true,
       hasNext: true,
       shuffle: true,
       repeat: 'all',
+      title: 'Track 1',
+      artist: 'Artist',
     });
 
     for (const listener of thumbarActionListeners) {

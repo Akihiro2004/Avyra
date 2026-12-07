@@ -710,8 +710,16 @@ internal class LyricPlayhead(
 
 @Composable
 internal fun rememberLyricPlayhead(position: PlaybackPosition): LyricPlayhead {
-    val offset = PlayerSettings.lyricsOffsetMs.collectAsStateWithLifecycle()
+    val offset = rememberLyricsOffsetMs()
     return remember(position, offset) { LyricPlayhead(position, offset) }
+}
+
+/** The shift lyrics are drawn with: the global setting plus this song's own fix. */
+@Composable
+internal fun rememberLyricsOffsetMs(): androidx.compose.runtime.State<Int> {
+    val global = PlayerSettings.lyricsOffsetMs.collectAsStateWithLifecycle()
+    val song = PlayerSettings.songLyricsOffsetMs.collectAsStateWithLifecycle()
+    return remember(global, song) { androidx.compose.runtime.derivedStateOf { global.value + song.value } }
 }
 
 private fun nanosToMs(nanos: Long): Double = nanos / 1_000_000.0

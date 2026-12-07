@@ -54,6 +54,8 @@ fun AccountsScreen(
     onAddAccount: () -> Unit,
     /** Asks first; see the confirmation MainActivity shows for it. */
     onSignOutAccount: (GoogleAccountSession) -> Unit,
+    /** Spotify, scrobbling and Discord: the Account & integrations page. */
+    onIntegrations: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
@@ -89,9 +91,20 @@ fun AccountsScreen(
             }
         }
 
+        // Spotify, scrobbling and Discord: what this profile is connected to, so it lives here
+        // rather than as a second profile row on the Settings page.
+        SettingsGroup(topSpacing = if (accounts.isEmpty()) 0.dp else 28.dp) {
+            SettingsRow(
+                icon = SfIcons.Extension,
+                title = stringResource(R.string.integrations),
+                subtitle = stringResource(R.string.integrations_subtitle),
+                onClick = onIntegrations,
+            )
+        }
+
         SettingsGroup(
             footer = stringResource(R.string.add_account_footer),
-            topSpacing = if (accounts.isEmpty()) 0.dp else 28.dp,
+            topSpacing = 28.dp,
         ) {
             SettingsRow(
                 icon = SfIcons.Add,

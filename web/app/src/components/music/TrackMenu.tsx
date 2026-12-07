@@ -385,18 +385,22 @@ function copyLog(track: Track) {
   void copyText(text.join('\n'), `Copied ${lines.length} log line${lines.length === 1 ? '' : 's'}`);
 }
 
-function TrackMenuItems({
+/** The ⋯ menu's list; also what right-clicking a song shows (shell/ContextMenuHost.tsx). */
+export function TrackMenuItems({
   track,
   variant,
   source,
   onClose,
   initialView = 'main',
+  lead,
 }: {
   track: Track;
   variant: TrackMenuVariant;
   source?: QueueSource | null;
   onClose: () => void;
   initialView?: TrackMenuView;
+  /** The right-clicked place's own items (Up Next's), above the song's. */
+  lead?: ReactNode;
 }) {
   const [view, setView] = useState<TrackMenuView>(initialView);
   const signedIn = useSignedIn();
@@ -443,6 +447,12 @@ function TrackMenuItems({
 
   return (
     <>
+      {lead && (
+        <>
+          {lead}
+          <MenuSeparator />
+        </>
+      )}
       <QuickActionsGroup track={track} signedIn={signedIn} nowPlaying={nowPlaying} />
 
       {nowPlaying && <NowPlayingItems track={track} onClose={onClose} />}
