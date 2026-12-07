@@ -5,6 +5,7 @@ import com.avyra.music.BuildConfig
 import com.avyra.music.R
 import com.avyra.music.data.model.Song
 import com.avyra.music.data.model.artworkAt
+import com.avyra.music.data.model.youTubeThumbnailFallback
 import com.my.kizzy.rpc.KizzyRPC
 import com.my.kizzy.rpc.RpcImage
 import java.util.Locale
@@ -112,9 +113,14 @@ class DiscordRPC(
             // the icon of whichever application [APPLICATION_ID] points at, and
             // that icon isn't ours to set. A track with no artwork — or with
             // artwork Discord can't reach, which is anything that isn't an http
-            // URL — gets our own launcher icon instead.
+            // URL — gets our own launcher icon instead. Discord fetches it with
+            // no fallback, so a YouTube cover goes at the size every video has
+            // rather than one an old upload 404s on.
             largeImage = RpcImage.ExternalImage(
-                song.artworkAt(ART_PX)?.takeIf { it.startsWith("http") } ?: FALLBACK_ART_URL,
+                song.artworkAt(ART_PX)
+                    ?.let { youTubeThumbnailFallback(it) ?: it }
+                    ?.takeIf { it.startsWith("http") }
+                    ?: FALLBACK_ART_URL,
             ),
             smallImage = null,
             // The card's optional third information line. Kept absent for
@@ -155,6 +161,7 @@ class DiscordRPC(
          */
         private val APPLICATION_ID = BuildConfig.DISCORD_APPLICATION_ID
         val isConfigured: Boolean get() = APPLICATION_ID.isNotBlank()
+        const val PROJECT_URL = "https://github.com/Akihiro2004/Avyra"
 
         const val DEFAULT_BUTTON_1 = "Listen on YouTube Music"
         const val DEFAULT_BUTTON_2 = "Visit Avyra"

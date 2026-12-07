@@ -13,7 +13,6 @@
     <string name="autoplay_on">AutoPlay on</string>
     <string name="autoplay_queue_description">Similar music, selected to play next</string>
     <string name="bit_depth">%1$d-bit</string>
-    <string name="change_lyrics_provider">Change</string>
     <string name="channel_count">%1$d ch</string>
     <string name="choose_lyrics_provider">Choose lyrics provider</string>
     <string name="close_lyrics">Close lyrics</string>
@@ -102,4 +101,7 @@
     <string name="listen_together_open">Listen together</string>
     <string name="listen_together_open_count">Listening together · %1$d</string>
     <string name="played_by">Played by %1$s</string>
+    <!-- The Wear OS output row; never shown, since Avyra ships no watch app. -->
+    <string name="watch_output">Watch</string>
+    <string name="watch_output_subtitle">Play on your watch’s speaker or headphones</string>
 </resources>

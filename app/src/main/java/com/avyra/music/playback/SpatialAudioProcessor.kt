@@ -8,6 +8,7 @@ import com.avyra.music.playback.audio.AudioBlock
 import com.avyra.music.playback.audio.FloatAudioProcessor
 import com.avyra.music.playback.audio.PcmBoundary
 import java.nio.ByteOrder
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -27,14 +28,23 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     @Volatile
     var enabled: Boolean = false
 
+    /**
+     * Surround strength, 0..10. Level 6 is the fixed width this stage always
+     * had (2.5x side, 0.2 cross-feed); the Sound page's Surround slider moves
+     * it either way. Width, cross-feed and make-up are all derived from it so
+     * a wider image never comes out louder.
+     */
+    @Volatile
+    var level: Float = DEFAULT_LEVEL
+
     /** How much wider the stereo image gets. 1.0 = untouched. */
-    private val widthGain = 2.5f
+    private val widthGain: Float get() = 1f + 0.25f * level.coerceIn(0f, 10f)
 
     /** Makeup attenuation after widening, so the wider side energy doesn't clip. */
-    private val outputGain = 0.82f
+    private val outputGain: Float get() = 1f - 0.12f * (widthGain - 1f)
 
     /** How much of the delayed, low-passed opposite channel gets mixed back in. */
-    private val crossfeedGain = 0.2f
+    private val crossfeedGain: Float get() = 0.2f * (level.coerceIn(0f, 10f) / DEFAULT_LEVEL).coerceAtMost(1.5f)
 
     /** One-pole lowpass factor applied to the cross-fed signal — dulls it, like a far ear would. */
     private val lowpassCoeff = 0.3f
@@ -47,6 +57,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var delayIndex = 0
     private var lowpassLeft = 0f
     private var lowpassRight = 0f
+    private val limiter = PeakLimiter()
 
     /**
      * Configures the Float32 DSP engine for [sampleRate] and [channelCount].
@@ -54,6 +65,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     fun configure(sampleRate: Int, channelCount: Int) {
         this.sampleRate = sampleRate
         this.channelCount = channelCount
+        limiter.configure(sampleRate)
         if (channelCount != 2 || sampleRate <= 0) {
             delayLeft = FloatArray(0)
             delayRight = FloatArray(0)
@@ -84,6 +96,9 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         if (delaySize == 0) return
 
         val totalSamples = block.frameCount * 2
+        val widthGain = widthGain
+        val outputGain = outputGain
+        val crossfeedGain = crossfeedGain
         var idx = 0
         var dIdx = delayIndex
         var lpL = lowpassLeft
@@ -154,6 +169,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         delayIndex = 0
         lowpassLeft = 0f
         lowpassRight = 0f
+        limiter.reset()
     }
 
     override fun onReset() {
@@ -164,6 +180,7 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         lowpassRight = 0f
         channelCount = 0
         sampleRate = 0
+        limiter.reset()
     }
 
     override fun queueInput(inputBuffer: java.nio.ByteBuffer) {
@@ -212,8 +229,13 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
             delayRight[dIdx] = right
             dIdx = (dIdx + 1) % delaySize
 
-            outputBuffer.putShort(PcmBoundary.clamp16FromFloat(widenedLeft * outputGain))
-            outputBuffer.putShort(PcmBoundary.clamp16FromFloat(widenedRight * outputGain))
+            val scaledLeft = widenedLeft * outputGain
+            val scaledRight = widenedRight * outputGain
+            val peak = maxOf(abs(scaledLeft), abs(scaledRight))
+            val limiterGain = limiter.gainFor(peak)
+
+            outputBuffer.putShort(PcmBoundary.clamp16FromFloat(scaledLeft * limiterGain))
+            outputBuffer.putShort(PcmBoundary.clamp16FromFloat(scaledRight * limiterGain))
         }
         delayIndex = dIdx
         lowpassLeft = lpL
@@ -225,5 +247,6 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private companion object {
         const val BYTES_PER_FRAME = 4 // stereo, 16-bit
         const val DELAY_MS = 15
+        const val DEFAULT_LEVEL = 6f
     }
 }

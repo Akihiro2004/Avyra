@@ -13,7 +13,6 @@
     <string name="autoplay_on">Reprodução Automática ativada</string>
     <string name="autoplay_queue_description">Música semelhante, selecionada para tocar a seguir</string>
     <string name="bit_depth">%1$d-bit</string>
-    <string name="change_lyrics_provider">Alterar</string>
     <string name="channel_count">%1$d canais</string>
     <string name="choose_lyrics_provider">Escolher provedor de letras</string>
     <string name="close_lyrics">Fechar letras</string>

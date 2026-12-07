@@ -5,6 +5,17 @@ import com.avyra.music.data.sources.StreamFormat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Architectural provenance of audio pipeline telemetry statistics.
+ */
+enum class TelemetryProvenance {
+    AUTHORITATIVE,
+    MEASURED,
+    DERIVED,
+    UNKNOWN,
+}
 
 /**
  * What the audio decoder is actually being fed, for "stats for nerds".
@@ -40,6 +51,17 @@ object NerdStats {
         val claimed: StreamFormat? = null,
         /** Authoritative source/provider that supplied this stream. */
         val sourceName: String? = null,
+        /**
+         * The file's container where it says something the codec doesn't —
+         * "DSF" or "DFF" for DSD, which reaches the decoder as plain PCM.
+         */
+        val container: String? = null,
+        /** Provenance of the displayed source/encoded bitrate. */
+        val bitrateProvenance: TelemetryProvenance = TelemetryProvenance.UNKNOWN,
+        /** True PCM throughput (sampleRate * bitDepth * channels / 1000). Never conflated with encoded bitrate. */
+        val pcmDataRateKbps: Int? = null,
+        /** The queue item this describes; see [publish]. */
+        val mediaId: String? = null,
     ) {
         /**
          * Whether what arrived is measurably worse than what was promised.
@@ -154,10 +176,23 @@ object NerdStats {
      * queue advance is the previous one.
      */
     fun isLosslessMime(mimeType: String?): Boolean =
-        mimeType != null && LOSSLESS_CODEC_SUFFIXES.any { mimeType.endsWith(it) }
+        mimeType != null && (LOSSLESS_CODEC_SUFFIXES.any { mimeType.endsWith(it) } || mimeType.startsWith("audio/dsd"))
+
+    /**
+     * A rate of a megahertz or more, as DSD's are named: 2822400 -> "2.8224 MHz".
+     * Null below that, where each caller keeps its own kHz wording. Exact
+     * digits rather than one decimal place, since the DSD rates are all
+     * multiples of 44.1 kHz and rounding them makes them unrecognisable.
+     */
+    fun megahertzLabel(hz: Int): String? =
+        if (hz < 1_000_000) null
+        else java.math.BigDecimal(hz).movePointLeft(6).stripTrailingZeros().toPlainString() + " MHz"
 
     fun isDolbyAtmosMime(mimeType: String?): Boolean =
         mimeType != null && (mimeType.endsWith("eac3-joc") || mimeType.endsWith("eac3"))
+
+    fun isRawPcm(mimeType: String?): Boolean =
+        mimeType != null && (mimeType == "audio/raw" || mimeType.endsWith("wav", ignoreCase = true) || mimeType == "audio/x-wav")
 
     /**
      * The upper bound in kbps for a low-bitrate / data-saver lossy stream.
@@ -182,6 +217,7 @@ object NerdStats {
             mimeType.endsWith("mpeg", ignoreCase = true) || mimeType.endsWith("mp3", ignoreCase = true) -> "MP3"
             mimeType.endsWith("alac", ignoreCase = true) -> "ALAC"
             mimeType.endsWith("raw", ignoreCase = true) -> "PCM"
+            mimeType.startsWith("audio/dsd", ignoreCase = true) -> mimeType.substringAfter('/').uppercase()
             mimeType.endsWith("vorbis", ignoreCase = true) -> "Vorbis"
             mimeType.endsWith("eac3-joc", ignoreCase = true) -> "E-AC-3 JOC"
             mimeType.endsWith("eac3", ignoreCase = true) -> "E-AC-3"
@@ -190,7 +226,41 @@ object NerdStats {
         }
     }
 
+    private val generation = AtomicLong(1L)
+
+    /**
+     * Bumped by every [onTrackTransition] and [forgetLastSession]. Read once at
+     * the start of building a [Snapshot] and handed back to [publish], so a
+     * build that a track change overtook is dropped instead of landing.
+     */
+    val currentGeneration: Long get() = generation.get()
+
+    /** The queue item [current] may describe, as of the last [onTrackTransition]. */
+    @Volatile
+    private var activeMediaId: String? = null
+
     val current = MutableStateFlow<Snapshot?>(null)
+
+    /**
+     * Sets [current], unless the track [snapshot] describes has stopped being
+     * the one playing.
+     *
+     * Building a snapshot reads the renderer, the declared format and the
+     * source name one after another, and a track change can land between
+     * those reads; the nulling [onTrackTransition] does would then be
+     * overwritten by figures for the track it just replaced. A snapshot naming
+     * a different item than the last transition did — the standby deck's
+     * incoming track during a crossfade — is refused for the same reason.
+     *
+     * @return whether [current] was set.
+     */
+    fun publish(snapshot: Snapshot, expectedGeneration: Long): Boolean {
+        if (expectedGeneration != currentGeneration) return false
+        val active = activeMediaId
+        if (active != null && snapshot.mediaId != null && snapshot.mediaId != active) return false
+        current.value = snapshot
+        return true
+    }
 
     /**
      * Tracks already handed a baseline stream while a better copy is still
@@ -275,6 +345,38 @@ object NerdStats {
     fun pickedBitrateKbps(videoId: String?): Int? = videoId?.let { picked[it] }
 
     /**
+     * The bitrate the stream behind [mediaId] is being served at, for when the
+     * decoder doesn't say, and how much that figure is worth.
+     *
+     * A declared format is the stream the player was handed, so when there is
+     * one the YouTube resolver's [picked] figure for the same id describes the
+     * stream it replaced. That is how an upgrade to a FLAC that states no
+     * bitrate used to read "160 kbps": the claim had none, and the lookup fell
+     * through to the Opus it upgraded from. A declared lossless stream gets no
+     * encoded bitrate here at all; its PCM rate is reported separately.
+     *
+     * A bitrate filled in from the tier an addon was asked for
+     * ([StreamFormat.kbpsInferred]) is a guess. [measuredKbps], the stream's
+     * real size over its length, gets the first word, and the guess is
+     * reported as [TelemetryProvenance.DERIVED] only when nothing better is
+     * known yet.
+     *
+     * @param measuredKbps only called when its answer would be used.
+     */
+    fun sourceBitrate(mediaId: String?, measuredKbps: () -> Int?): Pair<Int, TelemetryProvenance>? {
+        val declared = declaredFormat(mediaId)
+        declared?.takeUnless { it.kbpsInferred }?.kbps
+            ?.let { return it to TelemetryProvenance.AUTHORITATIVE }
+        if (declared?.isLossless == true) return null
+        if (declared != null) {
+            measuredKbps()?.let { return it to TelemetryProvenance.MEASURED }
+            declared.kbps?.let { return it to TelemetryProvenance.DERIVED }
+        }
+        pickedBitrateKbps(mediaId)?.let { return it to TelemetryProvenance.AUTHORITATIVE }
+        return measuredKbps()?.let { it to TelemetryProvenance.MEASURED }
+    }
+
+    /**
      * Undoes [onSourceStream] for [trackId].
      *
      * For when a swap to a claimed-better stream doesn't pan out and the
@@ -282,7 +384,8 @@ object NerdStats {
      * [PlaybackService][com.avyra.music.playback.PlaybackService]'s
      * upgrade revert. Without this the claim from the abandoned stream keeps
      * describing the one that's actually playing, which is how a reverted
-     * FLAC swap leaves the "Lossless" badge lit over plain Opus.
+     * FLAC swap leaves the "Lossless" badge lit over plain Opus. [picked] is
+     * left alone: it is the stream being reverted *to*.
      */
     fun clearDeclared(trackId: String?) {
         if (trackId != null) {
@@ -300,6 +403,22 @@ object NerdStats {
         val key = mediaId ?: return null
         return declared[key]
             ?: SourceTrackKeys.parse(key)?.second?.let { declared[it] }
+    }
+
+    /**
+     * [mediaId] has become the playing track.
+     *
+     * Only [current] goes. What was declared, picked and sourced for
+     * [mediaId] is keyed by the track and was recorded by the resolver before
+     * this point: a read-ahead resolve, or the standby deck's during a
+     * crossfade. Clearing it here would erase the incoming track's own claim,
+     * which [PlaybackService][com.avyra.music.playback.PlaybackService]
+     * reads straight after this call to decide whether it is Dolby Atmos.
+     */
+    fun onTrackTransition(mediaId: String? = null) {
+        generation.incrementAndGet()
+        activeMediaId = mediaId
+        current.value = null
     }
 
     /**
@@ -334,6 +453,8 @@ object NerdStats {
      *   rather than merely how it is labelled.
      */
     fun forgetLastSession() {
+        generation.incrementAndGet()
+        activeMediaId = null
         current.value = null
         racingLossless.value = emptySet()
         picked.clear()

@@ -1,6 +1,19 @@
 package com.avyra.music.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import com.avyra.music.BuildConfig
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -87,6 +100,7 @@ private val CLOSE_BUTTON = 30.dp
 
 /** iOS system blue, the same one the settings screen's tiles use. */
 private val UPDATE_TINT = Color(0xFF0A84FF)
+private val UP_TO_DATE_TINT = Color(0xFF30D158)
 
 private val PROGRESS_HEIGHT = 6.dp
 private val PRIMARY_BUTTON_HEIGHT = 50.dp
@@ -118,7 +132,8 @@ private val PRIMARY_BUTTON_HEIGHT = 50.dp
 @OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun UpdateAvailableDialog(
-    version: String,
+    /** The release on offer, or null while checking / once found to be current. */
+    version: String?,
     notes: String?,
     hazeState: HazeState,
     onDismiss: () -> Unit,
@@ -127,6 +142,9 @@ fun UpdateAvailableDialog(
     onInstall: () -> Unit,
     onOpenReleasePage: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The check the listener asked for — drives the page while there is no [version]. */
+    checkState: AppUpdateChecker.CheckState = AppUpdateChecker.CheckState.Idle,
+    onRetry: () -> Unit = {},
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val state by AppUpdateChecker.download.collectAsStateWithLifecycle()
@@ -141,6 +159,7 @@ fun UpdateAvailableDialog(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .sheetMotion()
             .then(
                 if (reduceDynamicBlur) {
                     Modifier.background(MaterialTheme.colorScheme.surface)
@@ -183,13 +202,27 @@ fun UpdateAvailableDialog(
                     .padding(horizontal = PAGE_INSET),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                UpdateHeader(version = version, state = state)
+                // One header that changes shape as the check resolves, rather
+                // than a page that is swapped out from under the reader.
+                AnimatedContent(
+                    targetState = if (version != null) CheckPhase.Available else checkState.phase(),
+                    transitionSpec = {
+                        (fadeIn(tween(260, delayMillis = 60)) + scaleIn(tween(320, easing = IosEasing), initialScale = 0.92f)) togetherWith
+                            fadeOut(tween(140))
+                    },
+                    label = "updatePhase",
+                ) { phase ->
+                    when (phase) {
+                        CheckPhase.Available -> UpdateHeader(version = version.orEmpty(), state = state)
+                        else -> CheckHeader(phase = phase, checkState = checkState)
+                    }
+                }
 
                 // The release's own notes, rendered as Markdown rather than
                 // dumped as raw text — GitHub release bodies lean on headings,
                 // bullet lists and bold for the changelog, and those are the
                 // whole point of reading this before installing.
-                if (!notes.isNullOrBlank()) {
+                if (version != null && !notes.isNullOrBlank()) {
                     Spacer(Modifier.height(28.dp))
                     ReleaseNotes(notes = notes)
                 }
@@ -201,7 +234,9 @@ fun UpdateAvailableDialog(
             // rather than as content continuing below.
             AlertRule()
 
-            UpdateActions(
+            if (version == null) {
+                CheckActions(phase = checkState.phase(), onDismiss = onDismiss, onRetry = onRetry)
+            } else UpdateActions(
                 state = state,
                 onDismiss = onDismiss,
                 onDownload = onDownload,
@@ -444,8 +479,120 @@ private fun UpdateActions(
                 TextAction(label = stringResource(R.string.open_releases_page), onClick = onOpenReleasePage)
             }
             else -> {
-                FilledAction(label = stringResource(R.string.download_now), onClick = onDownload)
+                FilledAction(label = stringResource(R.string.download_and_install), onClick = onDownload)
                 TextAction(label = stringResource(R.string.remind_me_later), onClick = onDismiss)
+            }
+        }
+    }
+}
+
+private enum class CheckPhase { Checking, UpToDate, Failed, Available }
+
+private fun AppUpdateChecker.CheckState.phase(): CheckPhase = when (this) {
+    is AppUpdateChecker.CheckState.UpToDate -> CheckPhase.UpToDate
+    is AppUpdateChecker.CheckState.Failed,
+    is AppUpdateChecker.CheckState.NotConfigured,
+    -> CheckPhase.Failed
+    else -> CheckPhase.Checking
+}
+
+/**
+ * The page before there is a release to show: a spinner while the feed is
+ * asked, then either a calm confirmation that this is the latest version or a
+ * plain account of why the check didn't get through. Neither is an error
+ * banner — being current is the good outcome, and it reads like one.
+ */
+@Composable
+private fun CheckHeader(phase: CheckPhase, checkState: AppUpdateChecker.CheckState) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(72.dp))
+        val tint = when (phase) {
+            CheckPhase.UpToDate -> UP_TO_DATE_TINT
+            CheckPhase.Failed -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+            else -> UPDATE_TINT
+        }
+        Box(
+            modifier = Modifier
+                .size(ICON_TILE)
+                .clip(RoundedCornerShape(ICON_TILE_CORNER))
+                .background(tint),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (phase) {
+                CheckPhase.Checking -> CircularProgressIndicator(
+                    modifier = Modifier.size(34.dp),
+                    color = Color.White,
+                    strokeWidth = 3.dp,
+                    strokeCap = StrokeCap.Round,
+                )
+                CheckPhase.UpToDate -> Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(42.dp),
+                )
+                else -> Icon(
+                    Icons.Rounded.CloudOff,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(38.dp),
+                )
+            }
+        }
+        Text(
+            text = when (phase) {
+                CheckPhase.UpToDate -> stringResource(R.string.update_up_to_date_title)
+                CheckPhase.Failed -> stringResource(R.string.update_check_failed_title)
+                else -> stringResource(R.string.update_checking)
+            },
+            modifier = Modifier.padding(top = 22.dp),
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
+                fontWeight = FontWeight.W700,
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        val body = when (phase) {
+            CheckPhase.UpToDate -> stringResource(R.string.update_up_to_date_body, BuildConfig.VERSION_NAME)
+            CheckPhase.Failed -> (checkState as? AppUpdateChecker.CheckState.Failed)?.reason
+                ?: stringResource(R.string.update_not_configured)
+            else -> "Avyra ${BuildConfig.VERSION_NAME}"
+        }
+        Text(
+            text = body,
+            modifier = Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun CheckActions(phase: CheckPhase, onDismiss: () -> Unit, onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = PAGE_INSET)
+            .padding(top = 14.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AnimatedContent(
+            targetState = phase,
+            transitionSpec = { fadeIn(tween(220, delayMillis = 80)) togetherWith fadeOut(tween(120)) },
+            label = "checkActions",
+        ) { p ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                when (p) {
+                    CheckPhase.Failed -> {
+                        FilledAction(label = stringResource(R.string.try_again), onClick = onRetry)
+                        TextAction(label = stringResource(R.string.done), onClick = onDismiss)
+                    }
+                    CheckPhase.Checking -> TextAction(label = stringResource(R.string.cancel), onClick = onDismiss)
+                    else -> FilledAction(label = stringResource(R.string.done), onClick = onDismiss)
+                }
             }
         }
     }
@@ -456,10 +603,12 @@ private fun UpdateActions(
 private fun FilledAction(label: String, onClick: () -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, PressSpring, label = "filledPress")
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(PRIMARY_BUTTON_HEIGHT)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(14.dp))
             // iOS dims the whole control on press rather than rippling inside it.
             .background(UPDATE_TINT.copy(alpha = if (pressed) 0.75f else 1f))

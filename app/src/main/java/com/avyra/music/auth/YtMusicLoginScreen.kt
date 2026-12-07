@@ -20,12 +20,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import com.avyra.music.data.web.QuietWebChromeClient
 
 private const val MUSIC_ORIGIN = "https://music.youtube.com"
 
 private const val LOGIN_URL =
     "https://accounts.google.com/ServiceLogin" +
-        "?ltmpl=music&service=youtube&passive=true" +
+        "?ltmpl=music&service=youtube&prompt=select_account" +
     "&continue=https%3A%2F%2Fmusic.youtube.com%2F"
 
 private const val TAG = "Avyra"
@@ -70,6 +71,8 @@ fun YtMusicLoginScreen(
     onCaptureUnavailable: () -> Unit = {},
     /** True once a signed-in YouTube Music page is available for confirmation. */
     onPageReady: (Boolean) -> Unit = {},
+    /** For a host that needs the WebView set up differently — the TV app, for its remote. */
+    configureWebView: (WebView) -> Unit = {},
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     val currentOnCaptured by rememberUpdatedState(onCaptured)
@@ -90,11 +93,19 @@ fun YtMusicLoginScreen(
             // Never visit accounts.google.com/Logout here: that invalidates a
             // previously saved account on Google's server, so adding account B
             // silently breaks account A.
-            if (mode == WebSessionMode.SIGN_IN) BrowserSession.clearGoogleCookies()
-            else initialCookie?.let(BrowserSession::installGoogleCookies)
+            if (mode == WebSessionMode.SIGN_IN) {
+                BrowserSession.clearGoogleCookies()
+            } else initialCookie?.let(BrowserSession::installGoogleCookies)
             WebView(context).apply {
+                if (mode == WebSessionMode.SIGN_IN) {
+                    clearCache(true)
+                    clearHistory()
+                    clearFormData()
+                }
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                webChromeClient = QuietWebChromeClient()
+                configureWebView(this)
 
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {

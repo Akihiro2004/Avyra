@@ -4,11 +4,13 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import com.avyra.music.data.DebugLog as Log
 import androidx.core.content.ContextCompat
 import com.avyra.music.data.model.Song
@@ -25,8 +27,12 @@ object LocalMediaRepository {
     private const val TAG = "Avyra"
     private const val MIN_LOCAL_MUSIC_DURATION_MS = 30_000L
 
+    // `mp4` only ever reaches this list as an audio row — MediaStore files a
+    // video .mp4 under Video, not Audio — so it is the audio-only MP4s Dolby
+    // and Apple music downloads come as (AC-4, E-AC-3, ALAC). `dsf`/`dff` are
+    // DSD, which DsdExtractor plays.
     private val localMusicExtensions = setOf(
-        "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "webm",
+        "mp3", "m4a", "mp4", "flac", "wav", "ogg", "opus", "aac", "webm", "dsf", "dff",
     )
 
     private val nonMusicPathSegments = listOf(
@@ -84,7 +90,6 @@ object LocalMediaRepository {
                     MediaStore.Audio.Media.DISPLAY_NAME,
                     MediaStore.Audio.Media.RELATIVE_PATH,
                     MediaStore.Audio.Media.ALBUM,
-                    MediaStore.Audio.Media.ALBUM_ID,
                     MediaStore.Audio.Media.DATE_ADDED,
                     MediaStore.Audio.Media.DATE_MODIFIED,
                 )
@@ -105,23 +110,16 @@ object LocalMediaRepository {
                     val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                     val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
                     val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                    val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                     val dateAddedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
                     val dateModifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
-                    val albumArtBaseUri = Uri.parse("content://media/external/audio/albumart")
 
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(idCol)
                         val name = cursor.getString(nameCol) ?: continue
                         val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
-                        val albumId = cursor.getLong(albumIdCol)
                         val tags = ScannedTags(
                             albumName = cursor.getString(albumCol).cleanTag(),
-                            artworkUrl = if (albumId > 0) {
-                                ContentUris.withAppendedId(albumArtBaseUri, albumId).toString()
-                            } else {
-                                null
-                            },
+                            artworkUrl = trackArtworkUrl(contentUri),
                             dateAddedSeconds = cursor.getLong(dateAddedCol),
                             dateModifiedSeconds = cursor.getLong(dateModifiedCol),
                         )
@@ -190,10 +188,21 @@ object LocalMediaRepository {
         takeUnless { it.isNullOrBlank() || it == "<unknown>" }
 
     /**
+     * A way for a build to look beyond MediaStore — the Android TV app reads USB
+     * drives MediaStore does not index. Handed what MediaStore found (nothing,
+     * without the storage permission) and returns the list to use. Null on the
+     * phone, where MediaStore is the whole story.
+     */
+    @Volatile
+    var extraLocalMusic: (suspend (Context, List<Song>) -> List<Song>)? = null
+
+    /**
      * Queries MediaStore for all audio files available on the device.
      */
     suspend fun getLocalMusic(context: Context): List<Song> = withContext(Dispatchers.IO) {
-        if (!hasStoragePermission(context)) return@withContext emptyList()
+        if (!hasStoragePermission(context)) {
+            return@withContext extraLocalMusic?.invoke(context, emptyList()) ?: emptyList()
+        }
 
         val songs = mutableListOf<Song>()
         // This scan runs over every audio file on the device, which includes
@@ -206,24 +215,21 @@ object LocalMediaRepository {
         // for — a content URI fails its id check on purpose, since most rows
         // here really are just local files with nothing to sync.
         val videoIdByUri = Downloads.saved.value.entries.associate { (id, uri) -> uri to id }
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.DATA,
-            MediaStore.Audio.Media.DATE_ADDED,
-            MediaStore.Audio.Media.DATE_MODIFIED,
-        )
 
         val filterNonMusic = AppSettings.filterNonMusicAudio.value
         val selection = if (filterNonMusic) {
             buildString {
                 append("${MediaStore.Audio.Media.IS_MUSIC} != 0")
-                append(" AND ${MediaStore.Audio.Media.DURATION} >= ?")
+                // A duration of 0 or NULL is the scanner failing to read one,
+                // not a short clip — fragmented MP4 (how ALAC downloads often
+                // come) reads as 0, high-rate DSD as NULL — so it is let
+                // through to the extension and path checks rather than
+                // dropped as too short.
+                append(
+                    " AND (${MediaStore.Audio.Media.DURATION} >= ?" +
+                        " OR ${MediaStore.Audio.Media.DURATION} <= 0" +
+                        " OR ${MediaStore.Audio.Media.DURATION} IS NULL)",
+                )
                 append(" AND ${MediaStore.Audio.Media.IS_ALARM} = 0")
                 append(" AND ${MediaStore.Audio.Media.IS_NOTIFICATION} = 0")
                 append(" AND ${MediaStore.Audio.Media.IS_RINGTONE} = 0")
@@ -244,73 +250,203 @@ object LocalMediaRepository {
         runCatching {
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                projection,
+                AUDIO_PROJECTION,
                 selection,
                 selectionArgs,
                 sortOrder,
             )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                val displayNameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
-                val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-                val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-                val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-                val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
-                val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-                val dateAddedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
-                val dateModifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
-
-                val albumArtBaseUri = Uri.parse("content://media/external/audio/albumart")
-
+                val columns = AudioColumns(cursor)
+                // Parsed once for the scan rather than once per row.
+                val treeUri = AppSettings.localMusicFolderUri.value
+                val chosen = if (treeUri.isBlank()) null else selectedFolder(treeUri)
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val displayName = cursor.getString(displayNameCol).orEmpty()
-                    val rawTitle = cursor.getString(titleCol)
-                    val rawArtist = cursor.getString(artistCol)
-                    val rawAlbum = cursor.getString(albumCol)
-                    val albumId = cursor.getLong(albumIdCol)
-                    val durationMs = cursor.getLong(durationCol)
-                    val path = cursor.getString(dataCol)
+                    val displayName = cursor.getString(columns.displayName).orEmpty()
+                    val durationMs = cursor.getLong(columns.duration)
+                    val path = cursor.getString(columns.data)
 
                     if (filterNonMusic && !isEligibleLocalMusic(durationMs, displayName, path)) continue
-                    if (!isInSelectedFolder(path, AppSettings.localMusicFolderUri.value)) continue
+                    if (treeUri.isNotBlank() && !isInFolder(path, chosen)) continue
 
-                    val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
-                    val title = rawTitle.cleanTag()?.removeAudioExtension()
-                        ?: displayName.substringBeforeLast('.').takeIf { it.isNotBlank() }
-                        ?: "Track $id"
-                    val artist = rawArtist.takeUnless { it.isNullOrBlank() || it == "<unknown>" } ?: "Unknown Artist"
-                    val albumName = rawAlbum.takeUnless { it.isNullOrBlank() || it == "<unknown>" }
-                    val artworkUrl = if (albumId > 0) ContentUris.withAppendedId(albumArtBaseUri, albumId).toString() else null
-                    val durationText = formatDuration(durationMs)
-
-                    songs.add(
-                        Song(
-                            videoId = videoIdByUri[contentUri] ?: contentUri,
-                            title = title,
-                            artist = artist,
-                            thumbnailUrl = artworkUrl,
-                            durationText = durationText,
-                            albumName = albumName,
-                            localUri = contentUri,
-                            localPath = path,
-                            localDateAddedSeconds = cursor.getLong(dateAddedCol),
-                            localDateModifiedSeconds = cursor.getLong(dateModifiedCol),
-                        )
-                    )
+                    songs.add(columns.song(cursor, videoIdByUri))
                 }
             }
         }.onFailure { Log.w(TAG, "Failed scanning device local music: ${it.message}") }
 
-        songs
+        extraLocalMusic?.invoke(context, songs) ?: songs
     }
+
+    private val AUDIO_PROJECTION = arrayOf(
+        MediaStore.Audio.Media._ID,
+        MediaStore.Audio.Media.DISPLAY_NAME,
+        MediaStore.Audio.Media.TITLE,
+        MediaStore.Audio.Media.ARTIST,
+        MediaStore.Audio.Media.ALBUM,
+        MediaStore.Audio.Media.DURATION,
+        MediaStore.Audio.Media.DATA,
+        MediaStore.Audio.Media.DATE_ADDED,
+        MediaStore.Audio.Media.DATE_MODIFIED,
+        MediaStore.Audio.Media.TRACK,
+    )
+
+    /**
+     * Where [AUDIO_PROJECTION]'s columns landed in one cursor, looked up once
+     * rather than per row — and the one reading of a row into a [Song], so a
+     * file opened from a file manager comes out exactly as the same file does
+     * in Local Music. That sameness is what lets a like or a playlist entry
+     * made from either be found from the other.
+     */
+    private class AudioColumns(cursor: Cursor) {
+        val id = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+        val displayName = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+        val title = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+        val artist = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+        val album = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+        val duration = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+        val data = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+        val dateAdded = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+        val dateModified = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
+        val track = cursor.getColumnIndex(MediaStore.Audio.Media.TRACK)
+
+        fun song(cursor: Cursor, videoIdByUri: Map<String, String>): Song {
+            val rowId = cursor.getLong(id)
+            val name = cursor.getString(displayName).orEmpty()
+            val durationMs = cursor.getLong(duration)
+            val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, rowId).toString()
+            val songTitle = cursor.getString(title).cleanTag()?.removeAudioExtension()
+                ?: name.substringBeforeLast('.').takeIf { it.isNotBlank() }
+                ?: "Track $rowId"
+            val trackNumber = if (track >= 0 && !cursor.isNull(track)) {
+                trackNumberFromMediaStore(cursor.getInt(track))
+            } else {
+                null
+            }
+            return Song(
+                videoId = videoIdByUri[contentUri] ?: contentUri,
+                title = songTitle,
+                artist = cursor.getString(artist).cleanTag() ?: "Unknown Artist",
+                thumbnailUrl = trackArtworkUrl(contentUri),
+                durationText = durationMs.takeIf { it > 0 }?.let { formatDuration(it) },
+                albumName = cursor.getString(album).cleanTag(),
+                localUri = contentUri,
+                localPath = cursor.getString(data),
+                localDateAddedSeconds = cursor.getLong(dateAdded),
+                localDateModifiedSeconds = cursor.getLong(dateModified),
+                trackNumber = trackNumber,
+            )
+        }
+    }
+
+    /**
+     * The cover for one track, not its album. MediaStore files every untagged
+     * song under an album named after its folder ("Music", "Download"), so
+     * `audio/albumart/<albumId>` handed every one of them the first file's
+     * picture. `audio/media/<id>/albumart` reads the art embedded in that very
+     * file, falling back to a cover image in its folder as the album URI did.
+     * Plain string work, so the unit tests' stub Uri never gets in the way.
+     */
+    internal fun trackArtworkUrl(contentUri: String): String = "$contentUri/albumart"
+
+    /**
+     * Which of [songs] still have a file behind them, in their order — for an
+     * offline playlist, whose record outlives a file deleted from under it.
+     *
+     * One MediaStore query for every row it indexes, by id, rather than a
+     * listing of the whole device; a `file://` row is asked of the disk. Rows
+     * this can't check — another provider's, or every row while the storage
+     * permission is missing — are kept: hiding a track because it couldn't be
+     * looked at would empty a playlist over a permission prompt.
+     */
+    suspend fun present(context: Context, songs: List<Song>): List<Song> = withContext(Dispatchers.IO) {
+        val mediaIds = songs.mapNotNull { it.localUri?.mediaStoreAudioId() }
+        val existing = HashSet<Long>()
+        val canAsk = mediaIds.isNotEmpty() && runCatching {
+            mediaIds.distinct().chunked(500).forEach { chunk ->
+                context.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Audio.Media._ID),
+                    "${MediaStore.Audio.Media._ID} IN (${chunk.joinToString(",")})",
+                    null,
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) existing += cursor.getLong(0)
+                }
+            }
+        }.isSuccess
+        // MediaStore only answers for files this app may see. Without the
+        // permission its silence is not an answer, except for this app's own
+        // downloads, which it always sees.
+        val trustMissing = canAsk && hasStoragePermission(context)
+        songs.filter { song ->
+            val uri = song.localUri ?: return@filter false
+            val id = uri.mediaStoreAudioId()
+            when {
+                id != null -> id in existing || !trustMissing
+                uri.startsWith("file://") -> Uri.parse(uri).path?.let { File(it).exists() } != false
+                else -> true
+            }
+        }
+    }
+
+    /** The row id of a `content://media/…/audio/media/<id>` uri, else null. */
+    private fun String.mediaStoreAudioId(): Long? {
+        if (!startsWith("content://media/")) return null
+        val uri = Uri.parse(this)
+        val segments = uri.pathSegments
+        if (segments.size < 2 || segments[segments.size - 2] != "media" || "audio" !in segments) return null
+        return segments.last().toLongOrNull()
+    }
+
+    /**
+     * A file another app handed over to be played — "Open with" from a file
+     * manager, a tap on an attachment.
+     *
+     * Read as Local Music would read it whenever MediaStore indexes it, so a
+     * heart or a playlist entry made from here is the same entry the Local
+     * Music folder shows; otherwise off the file's own tags, under the name
+     * the sending app gave it.
+     */
+    suspend fun songFromUri(context: Context, uri: Uri): Song = withContext(Dispatchers.IO) {
+        mediaStoreRow(context, uri)?.let { return@withContext it }
+        val name = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Audio"
+        buildSongFromUri(context, uri.toString(), name)
+    }
+
+    /** The MediaStore row behind [uri], when there is one this app may read. */
+    private fun mediaStoreRow(context: Context, uri: Uri): Song? = runCatching {
+        val resolver = context.contentResolver
+        val (target, selection, args) = when {
+            uri.scheme == "file" -> {
+                val path = uri.path ?: return@runCatching null
+                Triple(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, "${MediaStore.Audio.Media.DATA} = ?", arrayOf(path))
+            }
+            uri.authority == MediaStore.AUTHORITY -> Triple(uri, null, null)
+            // A documents-provider uri (most file managers) names the same
+            // file MediaStore does under another id; API 29 can translate.
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && DocumentsContract.isDocumentUri(context, uri) ->
+                Triple(MediaStore.getMediaUri(context, uri) ?: return@runCatching null, null, null)
+            else -> return@runCatching null
+        }
+        resolver.query(target, AUDIO_PROJECTION, selection, args, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val videoIdByUri = Downloads.saved.value.entries.associate { (id, saved) -> saved to id }
+            AudioColumns(cursor).song(cursor, videoIdByUri)
+        }
+    }.getOrNull()
 
     /** Human-readable path for the folder setting without exposing provider internals. */
     fun selectedFolderLabel(treeUri: String): String? = selectedFolder(treeUri)?.label
 
     internal fun isInSelectedFolder(path: String?, treeUri: String): Boolean {
         if (treeUri.isBlank()) return true
-        val folder = selectedFolder(treeUri) ?: return false
+        return isInFolder(path, selectedFolder(treeUri))
+    }
+
+    private fun isInFolder(path: String?, folder: SelectedFolder?): Boolean {
+        if (folder == null) return false
         val candidate = path?.normalizedPath() ?: return false
         return candidate == folder.absolutePath || candidate.startsWith("${folder.absolutePath}/")
     }
@@ -345,7 +481,7 @@ object LocalMediaRepository {
      * of scanner metadata so the same bad rows stay out across Android vendors.
      */
     internal fun isEligibleLocalMusic(durationMs: Long, displayName: String, path: String?): Boolean {
-        if (durationMs < MIN_LOCAL_MUSIC_DURATION_MS) return false
+        if (durationMs in 1 until MIN_LOCAL_MUSIC_DURATION_MS) return false
 
         val fileName = path?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
             ?: displayName
@@ -394,33 +530,87 @@ object LocalMediaRepository {
         var artist = "Unknown Artist"
         var albumName: String? = null
         var durationText: String? = null
+        var trackNumber: Int? = null
+        var embeddedArt: String? = null
 
         runCatching {
             val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(context, Uri.parse(uriStr))
-            val metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-            val metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-            val metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-            val metaDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            try {
+                retriever.setDataSource(context, Uri.parse(uriStr))
+                val metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                val metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                val metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                val metaDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                val metaTrack = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
 
-            if (!metaTitle.isNullOrBlank()) title = metaTitle
-            if (!metaArtist.isNullOrBlank()) artist = metaArtist
-            albumName = metaAlbum.cleanTag()
-            if (metaDur != null && metaDur > 0) durationText = formatDuration(metaDur)
-            retriever.release()
+                if (!metaTitle.isNullOrBlank()) title = metaTitle
+                if (!metaArtist.isNullOrBlank()) artist = metaArtist
+                albumName = metaAlbum.cleanTag()
+                if (metaDur != null && metaDur > 0) durationText = formatDuration(metaDur)
+                trackNumber = trackNumberFromTag(metaTrack)
+                // The cover is in the file; nothing else will say so for a file
+                // MediaStore doesn't index. Media3 reads it for the notification,
+                // and only this makes the player show it too (#1352).
+                if (scanned?.artworkUrl == null) {
+                    embeddedArt = cachedEmbeddedArt(File(context.cacheDir, EMBEDDED_ART_DIR), uriStr, retriever.embeddedPicture)
+                }
+            } finally {
+                retriever.release()
+            }
         }
 
         return Song(
             videoId = uriStr,
             title = title,
             artist = artist,
-            thumbnailUrl = scanned?.artworkUrl,
+            thumbnailUrl = scanned?.artworkUrl ?: embeddedArt,
             durationText = durationText,
             albumName = albumName ?: scanned?.albumName,
             localUri = uriStr,
             localDateAddedSeconds = scanned?.dateAddedSeconds,
             localDateModifiedSeconds = scanned?.dateModifiedSeconds,
+            trackNumber = trackNumber,
         )
+    }
+
+    /**
+     * MediaStore packs the disc into the same int (`disc * 1000 + track`), so
+     * 1003 is disc 1 track 3 rather than track 1003. Unpacks it; null when the
+     * scanner wrote nothing usable.
+     */
+    internal fun trackNumberFromMediaStore(raw: Int?): Int? {
+        if (raw == null || raw <= 0) return null
+        val track = if (raw >= 1000) raw % 1000 else raw
+        return track.takeIf { it in 1..999 }
+    }
+
+    /**
+     * [picture] kept as a file under [dir], one per source [key], for Coil to
+     * load like any other cover. Null when there is no picture, or it can't be
+     * written. Written once: the same file opened again reuses it.
+     *
+     * ponytail: lives in the cache, so Android may clear it; a like or playlist
+     * entry saved from here then shows no cover until the file is opened again.
+     */
+    internal fun cachedEmbeddedArt(dir: File, key: String, picture: ByteArray?): String? {
+        if (picture == null || picture.isEmpty()) return null
+        return runCatching {
+            dir.mkdirs()
+            val file = File(dir, "${key.hashCode().toUInt()}-${picture.size}.img")
+            if (!file.exists()) file.writeBytes(picture)
+            "file://${file.absolutePath}"
+        }.getOrNull()
+    }
+
+    private const val EMBEDDED_ART_DIR = "embedded_art"
+
+    /**
+     * `CD_TRACK_NUMBER` arrives as `"3"` or `"3/12"`. Takes the head; null when
+     * it isn't a number.
+     */
+    internal fun trackNumberFromTag(raw: String?): Int? {
+        val head = raw?.substringBefore('/')?.trim() ?: return null
+        return head.toIntOrNull()?.takeIf { it in 1..999 }
     }
 
     private fun formatDuration(ms: Long): String {

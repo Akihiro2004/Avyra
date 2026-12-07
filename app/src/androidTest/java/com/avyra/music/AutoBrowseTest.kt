@@ -6,11 +6,13 @@ import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService.LibraryParams
 import androidx.media3.session.MediaBrowser
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.avyra.music.data.model.Song
+import com.avyra.music.playback.LastPlayed
 import com.avyra.music.playback.PlaybackService
 import com.avyra.music.playback.toMediaItem
 import com.google.common.util.concurrent.ListenableFuture
@@ -238,5 +240,35 @@ class AutoBrowseTest {
             LibraryResult.RESULT_SUCCESS,
             result.resultCode,
         )
+    }
+
+    // ---- Resume ------------------------------------------------------------
+
+    /**
+     * What the system and a car ask before anything is tapped: "what was this
+     * app playing". The answer has to be the one track the saved queue was
+     * left on, playable — a list of tabs, which is what this used to return,
+     * gives a resume card nothing to show.
+     */
+    @Test
+    fun theRecentRootOffersTheTrackTheQueueWasLeftOn() {
+        LastPlayed.init(context)
+        val queue = (0 until 5).map { i ->
+            Song(videoId = "recent$i", title = "Track $i", artist = "Artist", thumbnailUrl = null)
+        }
+        LastPlayed.saveQueueImmediately(queue, index = 3, positionMs = 30_000)
+        try {
+            val recent = LibraryParams.Builder().setRecent(true).build()
+            val result = onMain { browser.getLibraryRoot(recent) }.await()
+            assertEquals(LibraryResult.RESULT_SUCCESS, result.resultCode)
+            val root = checkNotNull(result.value)
+            assertEquals("avyra:recent:root", root.mediaId)
+
+            val children = childrenOf(root.mediaId)
+            assertEquals(listOf("recent3"), children.map { it.mediaId })
+            assertTrue("the resume item is not playable", children.single().mediaMetadata.isPlayable == true)
+        } finally {
+            LastPlayed.clearImmediately()
+        }
     }
 }

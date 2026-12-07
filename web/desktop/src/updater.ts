@@ -1,0 +1,239 @@
+// Avyra: updates from the project's GitHub releases, the same channel and the
+// same check the phone uses (AppUpdateChecker.kt). The latest release is read
+// from GitHub's API; its Windows installer is downloaded, checked against the
+// SHA-256 GitHub publishes for that asset, and then installed silently, either
+// now with a relaunch or when the app next quits.
+//
+// Windows only: the macOS and Linux packages don't install themselves this way.
+
+import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { app, dialog, net, type WebContents } from 'electron';
+
+declare const __UPDATE_API_URL__: string;
+
+const API_URL = __UPDATE_API_URL__ || 'https://api.github.com/repos/Akihiro2004/Avyra/releases/latest';
+const FIRST_CHECK_MS = 30_000;
+const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+
+interface Release {
+  tag_name?: string;
+  html_url?: string;
+  assets?: { name?: string; browser_download_url?: string; digest?: string | null; size?: number }[];
+}
+
+export interface Installer {
+  version: string;
+  url: string;
+  sha256: string;
+  name: string;
+  pageUrl: string;
+  size: number;
+}
+
+/** What the page's Settings → About shows (web/app/src/desktop.ts, UpdateState). */
+export interface UpdateState {
+  current: string;
+  /** Updates install themselves only in the installed Windows app. */
+  supported: boolean;
+  status: 'idle' | 'checking' | 'downloading' | 'ready' | 'latest' | 'error';
+  version: string | null;
+  /** 0..1 while downloading. */
+  progress: number | null;
+  error: string | null;
+  notesUrl: string | null;
+  checkedAt: number | null;
+}
+
+let state: UpdateState | null = null;
+let page: (() => WebContents | null) | null = null;
+
+export function updateState(): UpdateState {
+  state ??= {
+    current: app.getVersion(),
+    supported: process.platform === 'win32' && app.isPackaged,
+    status: 'idle',
+    version: null,
+    progress: null,
+    error: null,
+    notesUrl: null,
+    checkedAt: null,
+  };
+  return state;
+}
+
+function setState(change: Partial<UpdateState>): void {
+  state = { ...updateState(), ...change };
+  const contents = page?.();
+  if (contents && !contents.isDestroyed()) contents.send('avyra-update:state', state);
+}
+
+/** `v1.2.10` or `1.2.10` → [1, 2, 10]; null when it isn't a version. */
+function parts(version: string): number[] | null {
+  const match = version.trim().replace(/^v/i, '').match(/^(\d+(?:\.\d+)*)/);
+  return match ? match[1]!.split('.').map(Number) : null;
+}
+
+/** Whether [tag] names a version after [current], compared numerically part by part. */
+export function isNewer(tag: string, current: string): boolean {
+  const a = parts(tag);
+  const b = parts(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return false;
+}
+
+/**
+ * The Windows installer in a release, or null. Only one GitHub gave a digest
+ * for: an installer that can't be checked is never run.
+ */
+export function pickInstaller(release: Release, current: string): Installer | null {
+  const tag = release.tag_name ?? '';
+  if (!isNewer(tag, current)) return null;
+  const asset = release.assets?.find((a) => /^Avyra-Setup-.*\.exe$/i.test(a.name ?? ''));
+  const sha256 = asset?.digest?.match(/^sha256:([0-9a-f]{64})$/i)?.[1]?.toLowerCase();
+  if (!asset?.browser_download_url || !asset.name || !sha256) return null;
+  return {
+    version: tag.replace(/^v/i, ''),
+    url: asset.browser_download_url,
+    sha256,
+    name: asset.name,
+    pageUrl: release.html_url ?? '',
+    size: asset.size ?? 0,
+  };
+}
+
+const updateDir = () => join(app.getPath('temp'), 'avyra-update');
+
+function sha256Of(file: string): string {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+/** Downloads [installer], hashing it as it arrives; the file is kept only if the hash matches. */
+async function download(installer: Installer): Promise<string> {
+  const dir = updateDir();
+  const file = join(dir, installer.name);
+  // A verified download from an earlier check is reused.
+  if (existsSync(file) && sha256Of(file) === installer.sha256) return file;
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const response = await net.fetch(installer.url);
+  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+  const hash = createHash('sha256');
+  const out = createWriteStream(file);
+  const reader = response.body.getReader();
+  const total = Number(response.headers.get('content-length')) || installer.size;
+  let read = 0;
+  let shown = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      hash.update(value);
+      read += value.byteLength;
+      // A step at a time, not every chunk: the page redraws on each.
+      if (total && read / total - shown >= 0.01) {
+        shown = read / total;
+        setState({ progress: Math.min(1, shown) });
+      }
+      if (!out.write(value)) await new Promise<void>((resolve) => out.once('drain', () => resolve()));
+    }
+  } finally {
+    await new Promise<void>((resolve) => out.end(() => resolve()));
+  }
+  if (hash.digest('hex') !== installer.sha256) {
+    rmSync(file, { force: true });
+    throw new Error('the download doesn’t match the checksum GitHub published');
+  }
+  return file;
+}
+
+let ready: { file: string; version: string } | null = null;
+let checking = false;
+
+/** Runs the installer detached. [relaunch] starts Avyra again once it's done. */
+function install(file: string, relaunch: boolean): void {
+  spawn(file, relaunch ? ['/S', '--force-run'] : ['/S'], { detached: true, stdio: 'ignore' }).unref();
+}
+
+/** Installs the downloaded update now and starts Avyra again. */
+export function installNow(): boolean {
+  if (!ready) return false;
+  const { file } = ready;
+  ready = null;
+  install(file, true);
+  app.quit();
+  return true;
+}
+
+async function askRestart(version: string): Promise<void> {
+  const { response } = await dialog.showMessageBox({
+    type: 'info',
+    title: 'Avyra update',
+    message: `Avyra ${version} is ready to install.`,
+    detail: 'Restart now to update, or it installs the next time you quit Avyra.',
+    buttons: ['Restart Now', 'Later'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (response === 0) installNow();
+}
+
+/**
+ * Checks once, downloading a newer installer. The page follows along
+ * (setState); [dialogs] is the tray's "Check for Updates…", which answers
+ * with the system's own dialogs instead.
+ */
+export async function checkForUpdates(dialogs = false): Promise<UpdateState> {
+  if (!updateState().supported) {
+    if (dialogs) await dialog.showMessageBox({ type: 'info', message: 'Updates install themselves only in the installed Windows app.' });
+    return updateState();
+  }
+  if (checking) return updateState();
+  checking = true;
+  try {
+    if (ready) {
+      if (dialogs) await askRestart(ready.version);
+      return updateState();
+    }
+    setState({ status: 'checking', error: null, progress: null });
+    const response = await net.fetch(API_URL, { headers: { Accept: 'application/vnd.github+json' } });
+    if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status}`);
+    const installer = pickInstaller((await response.json()) as Release, app.getVersion());
+    if (!installer) {
+      setState({ status: 'latest', checkedAt: Date.now() });
+      if (dialogs) await dialog.showMessageBox({ type: 'info', message: `Avyra ${app.getVersion()} is the latest version.` });
+      return updateState();
+    }
+    setState({ status: 'downloading', version: installer.version, notesUrl: installer.pageUrl || null, progress: 0 });
+    const file = await download(installer);
+    ready = { file, version: installer.version };
+    setState({ status: 'ready', progress: 1, checkedAt: Date.now() });
+    if (dialogs) await askRestart(installer.version);
+  } catch (error) {
+    console.warn('Avyra: update check failed', error);
+    const message = error instanceof Error ? error.message : String(error);
+    setState({ status: 'error', error: message, progress: null, checkedAt: Date.now() });
+    if (dialogs) await dialog.showMessageBox({ type: 'warning', message: 'Couldn’t check for updates.', detail: message });
+  } finally {
+    checking = false;
+  }
+  return updateState();
+}
+
+/** Checks shortly after launch and then every few hours; a ready update installs on quit. */
+export function startUpdater(contents: () => WebContents | null): void {
+  page = contents;
+  if (!updateState().supported) return;
+  setTimeout(() => void checkForUpdates(), FIRST_CHECK_MS);
+  setInterval(() => void checkForUpdates(), CHECK_EVERY_MS).unref();
+  app.on('will-quit', () => {
+    if (ready) install(ready.file, false);
+  });
+}

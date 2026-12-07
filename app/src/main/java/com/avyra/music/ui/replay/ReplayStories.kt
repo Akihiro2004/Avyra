@@ -173,15 +173,23 @@ fun ReplayStories(
         }
     }
 
-    fun step(forward: Boolean) =
-        goTo(pagerState.settledPage + if (forward) 1 else -1, animate = false)
+    fun step(forward: Boolean) {
+        val currentPage = pagerState.settledPage
+        // On the last slide, forward tap closes the replay instead of staying put.
+        if (forward && currentPage == pages.lastIndex) {
+            scope.launch { onClose() }
+            return
+        }
+        goTo(currentPage + if (forward) 1 else -1, animate = false)
+    }
 
     LaunchedEffect(current) { progress.snapTo(0f) }
     LaunchedEffect(current, held, paused) {
         if (held || paused) return@LaunchedEffect
-        // On the final slide: animate progress to 1f and hold — do NOT auto-advance.
+        // On the final slide: animate progress to 1f then close the replay.
         if (current == pages.lastIndex) {
             progress.animateTo(1f, tween(PAGE_MILLIS.toInt(), easing = LinearEasing))
+            scope.launch { onClose() }
             return@LaunchedEffect
         }
         // Resumed from where the hold left it rather than restarted, so letting
@@ -253,7 +261,7 @@ fun ReplayStories(
  * edge of the screen on the exact devices most likely to be running this.
  */
 @Composable
-private fun StoryFrame(content: @Composable () -> Unit) {
+internal fun StoryFrame(content: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val fitsByWidth = maxWidth / maxHeight < STORY_ASPECT
         Box(
@@ -395,7 +403,7 @@ private fun StoryChrome(
                 // by. A month or "All time" has no two-digit form and is spelt
                 // out rather than truncated into nonsense.
                 text = if (label.length == 4 && label.all { it.isDigit() }) {
-                    "Replay'${label.takeLast(2)}"
+                    "Replay ${label.takeLast(2)}"
                 } else {
                     "Replay · $label"
                 },
@@ -423,7 +431,7 @@ private fun StoryChrome(
 }
 
 @Composable
-private fun Segment(fraction: Float, modifier: Modifier = Modifier) {
+internal fun Segment(fraction: Float, modifier: Modifier = Modifier) {
     Box(
         modifier
             .height(2.5.dp)
@@ -557,16 +565,24 @@ private fun ColumnScope.Minutes(summary: ReplaySummary, headline: List<HeadlineR
                 append(context.getString(R.string.replay_hours_across, grouped(summary.hours)))
             } else {
                 append(context.getString(R.string.replay_across))
+                append(" ")
+            }
+            // Add a comma+space separator between the hours and the track count
+            if (summary.hours >= 1) {
+                append(", ")
             }
             append(context.resources.getQuantityString(
                 R.plurals.replay_play_count,
                 summary.totalPlays,
                 grouped(summary.totalPlays.toLong()),
             ))
-            append(".")
-            summary.peakHour?.let {
-                append(" ")
-                append(context.getString(R.string.replay_mostly_around, formatHour(context, it)))
+            // Replace period+comma with just a comma
+            if (summary.peakHour != null) {
+                append(", mostly around ")
+                append(formatHour(context, summary.peakHour!!))
+                append(".")
+            } else {
+                append(".")
             }
         },
         style = MaterialTheme.typography.bodyLarge,
@@ -716,7 +732,7 @@ private fun ColumnScope.Habits(summary: ReplaySummary, headline: List<HeadlineRu
         )
     }
     summary.peakHour?.let {
-        BigStat(formatHour(context, it), stringResource(R.string.when_you_listen_most))
+        BigStat(formatHour(context, it), stringResource(R.string.when_you_listen_the_most))
     }
     Spacer(Modifier.height(8.dp))
 }
@@ -782,7 +798,7 @@ private fun RecapLine(label: String, value: String) {
 // ── Pieces ──────────────────────────────────────────────────────────────────
 
 @Composable
-private fun Cover(
+internal fun Cover(
     url: String?,
     fallbackText: String,
     size: Dp,
@@ -879,7 +895,7 @@ private fun ArtworkCollage(summary: ReplaySummary, modifier: Modifier = Modifier
 }
 
 /** [this] with every colour turned [degrees] around the wheel, tone untouched. */
-private fun MeshPalette.rotated(degrees: Float): MeshPalette {
+internal fun MeshPalette.rotated(degrees: Float): MeshPalette {
     if (degrees == 0f) return this
     return MeshPalette(
         colors.map { color ->
@@ -896,7 +912,7 @@ private fun MeshPalette.rotated(degrees: Float): MeshPalette {
  * segments and the two words, measured rather than guessed at because the
  * chrome is drawn over the pager and cannot push anything down.
  */
-private val CHROME_HEIGHT = 96.dp
+internal val CHROME_HEIGHT = 96.dp
 
 /** How far down a chart a card goes. */
 private const val STORY_ROWS = 5
@@ -911,4 +927,4 @@ private const val STORY_ASPECT = 9f / 16f
 private const val PAGE_MILLIS = 14_000f
 
 /** The share of the width that means "back" — the left edge, as everywhere else. */
-private const val BACK_ZONE = 0.32f
+internal const val BACK_ZONE = 0.32f

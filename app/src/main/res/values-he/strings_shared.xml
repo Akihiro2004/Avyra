@@ -13,7 +13,6 @@
     <string name="autoplay_on">הפעלה אוטומטית מופעלת</string>
     <string name="autoplay_queue_description">מוזיקה דומה, נבחרה להתנגן בהמשך</string>
     <string name="bit_depth">%1$d-ביט</string>
-    <string name="change_lyrics_provider">שינוי</string>
     <string name="channel_count">%1$d ערוצים</string>
     <string name="choose_lyrics_provider">בחירת ספק מילים</string>
     <string name="close_lyrics">סגור מילים</string>

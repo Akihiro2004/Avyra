@@ -1,7 +1,9 @@
 package com.avyra.music.data.sources.addon
 
+import com.avyra.music.BuildConfig
 import com.avyra.music.data.Http
 import com.avyra.music.data.TrackLog
+import com.avyra.music.data.sources.readBounded
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -46,6 +48,21 @@ sealed interface DetectedFormat {
     data class Unsupported(val reason: String) : DetectedFormat
 }
 
+/**
+ * When this build blocks cleartext (see cleartextPermitted), accepting an `http://`
+ * addon would only fail later as a generic "nothing answered". Say what is
+ * actually wrong instead.
+ */
+internal fun cleartextAddonRefusal(url: String, cleartextAllowed: Boolean): String? {
+    val parsed = url.toHttpUrlOrNull() ?: return null
+    if (!cleartextAllowed && parsed.scheme == "http") {
+        return "Avyra requires an HTTPS addon address; plain HTTP is blocked by this build's network policy"
+    }
+    return null
+}
+
+private const val MAX_INDEX_BYTES = 4L * 1024 * 1024
+
 object SourceFormats {
 
     private const val TAG = "Avyra"
@@ -81,6 +98,9 @@ object SourceFormats {
             return@withContext Result.success(
                 DetectedFormat.Unsupported("That is not a web address Avyra can open"),
             )
+        }
+        cleartextAddonRefusal(url, cleartextAllowed = com.avyra.music.data.sources.cleartextPermitted(url))?.let { refusal ->
+            return@withContext Result.success(DetectedFormat.Unsupported(refusal))
         }
 
         val base = AddonClient.normalizeBase(url)
@@ -210,14 +230,16 @@ object SourceFormats {
     private suspend fun fetch(url: String): Result<String> = runCatching {
         val request = Request.Builder().url(url)
             .header("Accept", "application/json")
-            .header("User-Agent", "Avyra")
+            .header("User-Agent", "Avyra/v${com.avyra.music.BuildConfig.VERSION_NAME}")
             .build()
-        Http.client.newCall(request).execute().use { response ->
+        Http.transportClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 if (response.code >= 500) throw AddonUnavailable("HTTP ${response.code}")
                 throw AddonException("HTTP ${response.code}")
             }
-            response.body?.string()?.takeIf { it.isNotBlank() }
+            val body = response.body ?: throw AddonException("Empty response")
+            val bytes = body.byteStream().use { readBounded(it, MAX_INDEX_BYTES) }
+            bytes.toString(Charsets.UTF_8).takeIf { it.isNotBlank() }
                 ?: throw AddonException("Empty response")
         }
     }.onFailure {

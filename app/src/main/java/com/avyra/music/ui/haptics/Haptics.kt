@@ -58,6 +58,12 @@ enum class Haptic {
 
     /** Something growing to fill the screen, e.g. the mini player opening. */
     Expand,
+
+    /**
+     * Something heavy landing on the screen: a full-strength beat with a low
+     * one under it, like a thud. For a story's big reveal, not for controls.
+     */
+    Slam,
 }
 
 /**
@@ -109,6 +115,10 @@ private class Beat(val kind: Kind, val scale: Float, val gapMs: Long) {
 private fun rhythmOf(haptic: Haptic): List<Beat> = when (haptic) {
     Haptic.Tick -> listOf(Beat(Beat.Kind.Tick, 0.35f, 0))
     Haptic.Tap -> listOf(Beat(Beat.Kind.Click, 0.5f, 0))
+    Haptic.Slam -> listOf(
+        Beat(Beat.Kind.Click, 1f, 0),
+        Beat(Beat.Kind.LowTick, 0.6f, 24),
+    )
     Haptic.Select -> listOf(
         Beat(Beat.Kind.Tick, 0.4f, 0),
         Beat(Beat.Kind.Click, 0.75f, 18),

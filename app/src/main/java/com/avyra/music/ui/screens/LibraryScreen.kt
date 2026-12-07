@@ -2,6 +2,7 @@ package com.avyra.music.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +23,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,8 +34,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -104,6 +108,8 @@ fun LibraryScreen(
     onShelfItemClick: (ShelfItem) -> Unit,
     onShelfItemLongPress: (ShelfItem) -> Unit,
     onNewPlaylist: () -> Unit,
+    /** Copies a Spotify playlist into YouTube Music — see SpotifyImportAlert. */
+    onImportSpotifyPlaylist: (() -> Unit)? = null,
     /**
      * A shelf's "Show all" — every shelf's row here stops at five cards (see
      * [LibraryGridShelf]), so this is the only way to reach whatever didn't
@@ -203,6 +209,7 @@ fun LibraryScreen(
                             onItemClick = onShelfItemClick,
                             onItemLongPress = onShelfItemLongPress,
                             onNewPlaylist = onNewPlaylist,
+                            onImportSpotifyPlaylist = onImportSpotifyPlaylist,
                         )
                     }
                     shelves.forEach { shelf ->
@@ -212,6 +219,7 @@ fun LibraryScreen(
                                 onItemClick = onShelfItemClick,
                                 onItemLongPress = onShelfItemLongPress,
                                 onNewPlaylist = onNewPlaylist,
+                                onImportSpotifyPlaylist = onImportSpotifyPlaylist,
                             )
                         } else {
                             librarySection(shelf = shelf, onItemClick = onShelfItemClick)
@@ -277,6 +285,7 @@ private fun LazyListScope.playlistSection(
     onItemClick: (ShelfItem) -> Unit,
     onItemLongPress: (ShelfItem) -> Unit,
     onNewPlaylist: () -> Unit,
+    onImportSpotifyPlaylist: (() -> Unit)? = null,
     pinnedPlaylists: List<String> = emptyList(),
 ) {
     librarySection(
@@ -284,13 +293,25 @@ private fun LazyListScope.playlistSection(
         onItemClick = onItemClick,
         onItemLongPress = onItemLongPress,
         leadingRow = { showDivider ->
-            LibraryRow(
-                title = "New playlist",
-                subtitle = "Saved to YouTube Music",
-                onClick = onNewPlaylist,
-                showDivider = showDivider,
-            ) {
-                LibraryIconTile(icon = AvyraIcons.Plus)
+            Column {
+                LibraryRow(
+                    title = stringResource(R.string.new_playlist),
+                    subtitle = stringResource(R.string.saved_to_youtube_music),
+                    onClick = onNewPlaylist,
+                    showDivider = showDivider || onImportSpotifyPlaylist != null,
+                ) {
+                    LibraryIconTile(icon = AvyraIcons.Plus)
+                }
+                if (onImportSpotifyPlaylist != null) {
+                    LibraryRow(
+                        title = stringResource(R.string.import_spotify),
+                        subtitle = stringResource(R.string.import_spotify_subtitle),
+                        onClick = onImportSpotifyPlaylist,
+                        showDivider = showDivider,
+                    ) {
+                        LibraryIconTile(painter = painterResource(R.drawable.spotify_logo))
+                    }
+                }
             }
         },
     )
@@ -312,13 +333,19 @@ private fun SectionLeading(item: ShelfItem, circular: Boolean) {
             container = MaterialTheme.colorScheme.secondaryContainer,
             tint = MaterialTheme.colorScheme.onSecondaryContainer,
         )
+        CACHE_FOLDER_BROWSE_ID -> LibraryIconTile(
+            icon = Icons.Rounded.Storage,
+            container = MaterialTheme.colorScheme.secondaryContainer,
+            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        SPOTIFY_BROWSE_ID -> LibraryIconTile(painter = painterResource(R.drawable.spotify_logo))
         com.avyra.music.data.webdav.WebDavConfig.BROWSE_ID -> LibraryIconTile(
-            icon = Icons.Rounded.Folder,
+            icon = Icons.Rounded.Cloud,
             container = MaterialTheme.colorScheme.secondaryContainer,
             tint = MaterialTheme.colorScheme.onSecondaryContainer,
         )
         com.avyra.music.data.smb.SmbConfig.BROWSE_ID -> LibraryIconTile(
-            icon = Icons.Rounded.Storage,
+            icon = Icons.Rounded.Lan,
             container = MaterialTheme.colorScheme.secondaryContainer,
             tint = MaterialTheme.colorScheme.onSecondaryContainer,
         )
@@ -349,6 +376,22 @@ private val PEOPLE = setOf("Artists", "Subscriptions")
  * something rather than continuing it.
  */
 private val SECTION_GAP = 18.dp
+
+/**
+ * One key per card in a shelf row, unique however the cards repeat. A lazy row
+ * throws on a key it has seen twice, and two cards can share a browse id (a
+ * shelf that lists one twice) or, with none, a title. Prefixed so no card's
+ * key can be the row's "leading" or "trailing" card's.
+ */
+internal fun shelfCardKeys(items: List<ShelfItem>): List<String> {
+    val seen = HashMap<String, Int>()
+    return items.map { item ->
+        val base = "card:" + (item.browseId ?: item.videoId ?: item.title)
+        val count = (seen[base] ?: 0) + 1
+        seen[base] = count
+        if (count == 1) base else "$base#$count"
+    }
+}
 
 /**
  * One shelf on a page of its own — upstream's "Show all", rendered as a list.

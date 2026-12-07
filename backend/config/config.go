@@ -1,6 +1,8 @@
 package config
 
 import (
+	"log"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -55,6 +57,19 @@ func getBool(key string, fallback bool) bool {
 	return parsed
 }
 
+func getOrigin(key string) string {
+	val := strings.TrimRight(strings.TrimSpace(os.Getenv(key)), "/")
+	if val == "" {
+		return ""
+	}
+	u, err := url.Parse(val)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		log.Printf("%s %q is not an http(s) origin; ignoring", key, val)
+		return ""
+	}
+	return val
+}
+
 // IsAllowedOrigin deliberately does not support a wildcard. Browser clients
 // must be explicitly named; native clients send no Origin header.
 func IsAllowedOrigin(origin string) bool {
@@ -87,7 +102,10 @@ var (
 	FrameRatePerSecond  = float64(getInt("JAM_FRAME_RATE_PER_SECOND", 30))
 	AllowedOrigins      = getCSV("JAM_ALLOWED_ORIGINS", "")
 	TrustProxy          = getBool("JAM_TRUST_PROXY", false)
-	Port                = getInt("PORT", 8000)
+	// Where invite links point when the server sits behind a proxy or tunnel
+	// that hides its public host. Empty means the request's own host.
+	PublicOrigin = getOrigin("JAM_PUBLIC_ORIGIN")
+	Port         = getInt("PORT", 8000)
 	// 127.0.0.1 behind a local reverse proxy, so X-Forwarded-For cannot be
 	// spoofed by talking to the port directly.
 	Host = getEnv("JAM_HOST", "0.0.0.0")

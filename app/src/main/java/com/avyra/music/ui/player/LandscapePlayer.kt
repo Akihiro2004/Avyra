@@ -1,6 +1,7 @@
 package com.avyra.music.ui.player
 
 import com.avyra.music.R
+import dev.chrisbanes.haze.HazeState
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedContent
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -47,20 +49,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import coil3.compose.AsyncImagePainter
-import coil3.request.ImageRequest
+import com.avyra.music.ui.components.ExplicitBadge
+import com.avyra.music.ui.components.menuAnchor
 import com.avyra.music.ui.haptics.Haptic
 import com.avyra.music.ui.icons.AvyraIcons
+import com.avyra.music.ui.theme.stableStatusBarInsets
 import com.avyra.music.data.canvas.CanvasArtwork
+import com.avyra.music.data.canvas.CanvasSource
 import com.avyra.music.data.model.LikeStatus
+import com.avyra.music.data.settings.PlayerShortcut
 import com.avyra.music.data.model.Song
 
 /**
@@ -100,6 +106,12 @@ private const val LANDSCAPE_PANE_FADE_OUT_MS = 140
 
 /** Which of its three things the player's content column is showing. */
 internal enum class PlayerPane { Main, Lyrics, Queue }
+
+/** The landscape sleeve's corner radius, at rest. */
+internal val LANDSCAPE_ART_CORNER = 10.dp
+
+/** The landscape sleeve's shape at rest, for a caller with no docking to do. */
+private val LandscapeArtShape = RoundedCornerShape(LANDSCAPE_ART_CORNER)
 
 /** Room above the landscape columns for the sheet's drag handle. */
 private val LANDSCAPE_HANDLE_STRIP = 24.dp
@@ -145,7 +157,9 @@ internal fun LandscapePlayerLayout(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                // The status bar counted whether or not it is showing, so the
+                // layout holds still when the player hides it.
+                .windowInsetsPadding(WindowInsets.safeDrawing.union(stableStatusBarInsets())),
             contentAlignment = Alignment.TopCenter,
         ) {
             val compact = maxHeight < LANDSCAPE_COMPACT_HEIGHT
@@ -242,7 +256,8 @@ internal fun LandscapePlayerLayout(
                     .height(5.dp)
                     .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(Color.White.copy(alpha = 0.70f)),
+                    .additiveChrome(LocalPlayerChrome.current)
+                    .background(chromeWhite(0.70f)),
             )
         }
     }
@@ -262,24 +277,58 @@ internal fun LandscapePlayerLayout(
  */
 @Composable
 internal fun LandscapeArtwork(
-    artRequest: ImageRequest,
+    art: PlayerArtwork,
+    autoMixFrames: AutoMixCoverFrames?,
     artLoaded: Boolean,
-    onArtState: (AsyncImagePainter.State) -> Unit,
     canvas: CanvasArtwork?,
+    canvasPair: AutoMixCanvasTracks?,
     canvasRendered: Boolean,
     isPlaying: Boolean,
     onCanvasRenderedChange: (Boolean) -> Unit,
+    hideCanvas: Boolean,
+    /** A hidden clip's opacity: zero, or an outgoing Spotify Canvas fading out before an AutoMix reveal. */
+    hiddenCanvasAlpha: () -> Float = { 0f },
+    /** Hold the outgoing clip on its frame for the AutoMix reveal. */
+    freezeCanvas: Boolean = false,
+    transitionAlpha: () -> Float,
+    transitionStill: () -> ImageBitmap?,
+    transitionStillVisible: () -> Boolean,
+    captureStill: Boolean,
+    onStillCaptured: (ImageBitmap?, Long) -> Unit,
+    onClipResumed: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Halts the clip for a transition — see [CanvasArtworkPlayer]'s own. */
+    pausedForTransition: Boolean = false,
+    /**
+     * The sleeve's shape, asked for each frame: its corner rounds off into the
+     * mini player's cover's as the player docks into it.
+     */
+    sleeveShape: () -> Shape = { LandscapeArtShape },
+    /** How much of the sleeve's shadow is cast, 1 at rest. */
+    shadowFraction: () -> Float = { 1f },
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
+    val casts = artLoaded || canvasRendered
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                // What `.shadow` and then `.clip` laid down, asked for in the
+                // layers' own blocks so a docking player can move them
+                // without recomposing the sleeve.
+                //
                 // Only cast once there is a picture: on the flat placeholder
                 // tile a shadow reads as a second, darker square.
-                .shadow(if (artLoaded || canvasRendered) 14.dp else 0.dp, RoundedCornerShape(10.dp))
-                .clip(RoundedCornerShape(10.dp))
+                .graphicsLayer {
+                    shadowElevation = if (casts) 14.dp.toPx() * shadowFraction() else 0f
+                    shape = sleeveShape()
+                    // As `.shadow` did: it clips only when it casts.
+                    clip = casts
+                }
+                .graphicsLayer {
+                    shape = sleeveShape()
+                    clip = true
+                }
                 .background(Color.Black.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
         ) {
@@ -291,24 +340,53 @@ internal fun LandscapeArtwork(
                     modifier = Modifier.fillMaxSize(0.36f),
                 )
             }
-            AsyncImage(
-                model = artRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                onState = onArtState,
+            AutoMixPlayerCover(
+                art = art,
+                frames = autoMixFrames.baseUnderCanvas(canvasPair),
                 // Not drawn under a clip that got there first — see the
                 // portrait sleeve's note on TextureView stacking order.
                 modifier = Modifier
                     .fillMaxSize()
-                    .drawWithContent { if (artLoaded || !canvasRendered) drawContent() },
+                    .drawWithContent {
+                        if (artLoaded || !canvasRendered) drawContent()
+                        if (!hideCanvas && canvas?.source == CanvasSource.APPLE && transitionStillVisible()) {
+                            transitionStill()?.let { drawCropped(it, if (artLoaded) transitionAlpha() else 1f) }
+                        }
+                    },
             )
-            canvas?.let { clip ->
+            CanvasPresentationHost(canvas, canvasPair?.incomingClip) { clip, standby ->
                 CanvasArtworkPlayer(
                     canvas = clip,
                     isPlaying = isPlaying,
-                    onRenderedChanged = onCanvasRenderedChange,
+                    pausedForTransition = pausedForTransition || (standby && canvasPair?.started != true) ||
+                        (!standby && freezeCanvas),
+                    presentationAlpha = {
+                        if (standby) 1f
+                        else if (hideCanvas) hiddenCanvasAlpha()
+                        else if (clip.source != CanvasSource.APPLE) 1f
+                        else if (transitionStillVisible()) 0f
+                        else if (artLoaded) transitionAlpha() else 1f
+                    },
+                    captureStill = !standby && !hideCanvas && clip.source == CanvasSource.APPLE && captureStill,
+                    onStillCaptured = { image, position ->
+                        if (!standby && clip.source == CanvasSource.APPLE) onStillCaptured(image, position)
+                    },
+                    onResumed = { if (!standby && clip.source == CanvasSource.APPLE) onClipResumed() },
+                    onRenderedChanged = {
+                        if (standby) canvasPair?.reportIncoming(it) else {
+                            onCanvasRenderedChange(it)
+                            canvasPair?.reportOutgoing(it)
+                        }
+                    },
+                    revealInstantly = standby,
+                    nowPlaying = true,
+                    organicReveal = if (standby) canvasPair?.standbyReveal(!pausedForTransition) else null,
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+            val incoming = autoMixFrames?.incoming
+            if (incoming != null && canvasPair?.liveOutgoing == true && !canvasPair.liveIncoming) {
+                AutoMixIncomingStill(incoming, canvasPair::reveal, canvasPair.generation)
             }
         }
         overlay()
@@ -376,6 +454,7 @@ internal fun LandscapeMainPane(
 @Composable
 internal fun LandscapeCredits(
     song: Song,
+    infoTransition: SongInfoTransition,
     signedIn: Boolean,
     likeStatus: LikeStatus,
     /** The menu glyph is briefly the undo arrow after a quality upgrade. */
@@ -383,64 +462,74 @@ internal fun LandscapeCredits(
     onToggleLike: () -> Unit,
     onOpenMenu: () -> Unit,
     onOpenAlbum: (String) -> Unit,
-    onOpenArtist: (String) -> Unit,
+    /** Null browse id for anyone but the lead credit — see [NowPlayingScreen]. */
+    onOpenArtist: (browseId: String?, name: String) -> Unit,
     modifier: Modifier = Modifier,
+    /** Blurred behind the star and ⋯ — see [GlassDiscPair]. */
+    hazeState: HazeState? = null,
+    overlayOpen: () -> Boolean = { false },
+    playerShortcuts: List<PlayerShortcut> = PlayerShortcut.DEFAULT,
+    shortcutActions: PlayerShortcutActions = PlayerShortcutActions.None,
 ) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Crossfade(
-            targetState = song.title to song.artist,
-            animationSpec = tween(durationMillis = 300),
-            modifier = Modifier.weight(1f),
-            label = "landscapeCredits",
-        ) {
+        SlidingSongInfo(
+            song = song,
+            transition = infoTransition,
+            modifier = Modifier.weight(1f).additiveChrome(LocalPlayerChrome.current),
+        ) { infoSong ->
+            val song = infoSong
             Column {
                 var titleOverflowing by remember { mutableStateOf(false) }
+                val artistColor = chromeWhite(0.55f)
                 MarqueeText(
                     text = song.title,
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
                     onOverflowChange = { titleOverflowing = it },
+                    // Before the title, in the artist line's colour.
                     leading = if (song.isExplicit == true) {
-                        { ExplicitBadge(Color.White) }
+                        { ExplicitBadge(artistColor) }
                     } else {
                         null
                     },
                     modifier = Modifier.opensPage(song.albumId, onOpenAlbum),
                 )
                 Spacer(Modifier.height(2.dp))
-                MarqueeText(
+                ArtistCreditsMarquee(
                     text = song.artist,
+                    credits = remember(song.artist, song.artists, song.artistId) {
+                        artistCredits(song.artist, song.artists, song.artistId)
+                    },
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.W500),
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = artistColor,
                     // A title that's also scrolling gets to go first — starting
                     // together reads as clutter, so the artist waits a beat.
                     startDelayMillis = if (titleOverflowing) MARQUEE_ARTIST_STAGGER_MS else 0L,
-                    modifier = Modifier.opensPage(song.artistId, onOpenArtist),
+                    onOpenArtist = onOpenArtist,
                 )
             }
         }
         Spacer(Modifier.width(10.dp))
         // Same gate as the portrait player's: no account to like against for a
-        // guest, and no YouTube identity to rate a local file or a finished
-        // download against either.
-        if (signedIn && song.localUri == null) {
-            val liked = likeStatus == LikeStatus.LIKE
-            CircleGlyph(
-                icon = if (liked) AvyraIcons.HeartFilled else AvyraIcons.Heart,
-                contentDescription = stringResource(
-                    if (liked) R.string.remove_from_liked else R.string.like,
-                ),
-                onClick = onToggleLike,
-                active = liked,
-                haptic = if (liked) Haptic.ToggleOff else Haptic.ToggleOn,
+        // guest — but a local file or a finished download is liked on the
+        // device, which needs none.
+        GlassDiscPair(hazeState = hazeState, overlayOpen = overlayOpen) {
+            PlayerShortcutGlyphs(
+                shortcuts = playerShortcuts,
+                song = song,
+                canLike = signedIn || song.localUri != null,
+                likeStatus = likeStatus,
+                onToggleLike = onToggleLike,
+                actions = shortcutActions,
+                onOpenMenu = onOpenMenu,
             )
-            Spacer(Modifier.width(8.dp))
+            CircleGlyph(
+                icon = if (showRevertCue) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.MoreHoriz,
+                contentDescription = stringResource(R.string.more),
+                onClick = onOpenMenu,
+                modifier = Modifier.menuAnchor(),
+            )
         }
-        CircleGlyph(
-            icon = if (showRevertCue) Icons.AutoMirrored.Rounded.Undo else Icons.Rounded.MoreHoriz,
-            contentDescription = stringResource(R.string.more),
-            onClick = onOpenMenu,
-        )
     }
 }
 
@@ -459,7 +548,11 @@ internal fun LandscapeLyricsPane(
     /** Shown in place of the sheet while there are no lines to draw. */
     placeholder: String,
     status: String,
-    onChangeProvider: () -> Unit,
+    onStatusClick: () -> Unit,
+    /** Whether lines are being picked, which is what the bar stands in for. */
+    picking: Boolean = false,
+    /** The pick bar itself, drawn in place of the row below. */
+    pickBar: @Composable () -> Unit = {},
     romanizationToggle: @Composable () -> Unit,
     translationToggle: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -487,6 +580,13 @@ internal fun LandscapeLyricsPane(
                 )
             }
         }
+        // While a pick is open the row below gives way to the bar: the two
+        // toggles in it would redraw the very lines the pick is indexing, and
+        // the status line is the one thing the bar's own Cancel and Share sit
+        // where.
+        if (picking) {
+            Box(Modifier.fillMaxWidth()) { pickBar() }
+        } else {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -502,9 +602,13 @@ internal fun LandscapeLyricsPane(
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                LyricsStatusWithChange(status = status, onChange = onChangeProvider)
+                LyricsStatusWithChange(
+                    status = status,
+                    onStatusClick = onStatusClick,
+                )
             }
             Box(Modifier.size(34.dp)) { if (hasLyrics) translationToggle() }
+        }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.avyra.music.ui.screens
 
+import com.avyra.music.ui.icons.SfIcons
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
@@ -31,9 +31,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import com.avyra.music.ui.components.IosSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,6 +61,15 @@ import com.avyra.music.data.settings.EqualizerMode
 import com.avyra.music.playback.AudioOutputStatus
 import com.avyra.music.playback.EqLayout
 import com.avyra.music.playback.EqualizerPreset
+import com.avyra.music.playback.SoundProfile
+import com.avyra.music.playback.manualCurve
+import com.avyra.music.playback.toneCurve
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import com.avyra.music.ui.haptics.Haptic
 import com.avyra.music.ui.haptics.rememberHaptics
 import java.util.Locale
@@ -90,6 +97,8 @@ import kotlin.math.roundToInt
 fun EqualizerScreen(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    /** Opens the list of preset curves as a page — see [EqualizerPresetPage]. */
+    onOpenPresets: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val sessionId by AppSettings.audioSessionId.collectAsStateWithLifecycle()
@@ -102,9 +111,48 @@ fun EqualizerScreen(
     val bands by AppSettings.equalizerBands.collectAsStateWithLifecycle()
     val preset by AppSettings.equalizerPreset.collectAsStateWithLifecycle()
     val outputStatus by AudioOutputStatus.current.collectAsStateWithLifecycle()
+    val clarity by AppSettings.soundClarity.collectAsStateWithLifecycle()
+    val bass by AppSettings.soundBass.collectAsStateWithLifecycle()
+    val ambience by AppSettings.soundAmbience.collectAsStateWithLifecycle()
+    val boost by AppSettings.soundBoost.collectAsStateWithLifecycle()
+    val spatial by AppSettings.spatialAudio.collectAsStateWithLifecycle()
+    val surroundLevel by AppSettings.surroundLevel.collectAsStateWithLifecycle()
+    val surround = if (spatial) surroundLevel else 0
 
     val haptics = rememberHaptics()
-    var pickingPreset by remember { mutableStateOf(false) }
+
+    // The curve the filters are aiming at, and every number in it animated, so
+    // a preset or a profile morphs the graph instead of jumping it.
+    val targetCurve = when (mode) {
+        EqualizerMode.DYNAMIC -> toneCurve(toneX, toneY, focused)
+        EqualizerMode.MANUAL -> manualCurve(bands)
+    }
+    val animatedGains = FloatArray(EqLayout.SLOTS) { slot ->
+        val g by animateFloatAsState(
+            targetCurve.gainsDb[slot],
+            spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+            label = "eqGain$slot",
+        )
+        g
+    }
+    val animatedQs = FloatArray(EqLayout.SLOTS) { slot ->
+        val q by animateFloatAsState(targetCurve.qs[slot], tween(260), label = "eqQ$slot")
+        q
+    }
+    val animatedHandles = List(EqLayout.MANUAL_COUNT) { band ->
+        val v by animateFloatAsState(
+            bands.getOrElse(band) { 0f },
+            spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium),
+            label = "eqHandle$band",
+        )
+        v
+    }
+    val bassEffectDb by animateFloatAsState(bass * 0.9f, spring(stiffness = Spring.StiffnessMediumLow), label = "bassFx")
+    val profile = if (mode == EqualizerMode.MANUAL) {
+        SoundProfile.matching(bands, clarity, bass, ambience, surround, boost)
+    } else {
+        null
+    }
 
     Column(
         modifier = modifier
@@ -112,24 +160,21 @@ fun EqualizerScreen(
             .verticalScroll(rememberScrollState())
             .padding(contentPadding),
     ) {
+        SettingsPageTitle(stringResource(R.string.equalizer))
         SettingsGroup(
             footer = stringResource(R.string.equalizer_footer),
-            topSpacing = 8.dp,
+            topSpacing = 0.dp,
         ) {
             SettingsRow(
-                icon = Icons.Rounded.Tune,
+                icon = SfIcons.Tune,
                 title = stringResource(R.string.equalizer),
                 trailing = {
-                    Switch(
+                    IosSwitch(
                         checked = enabled,
                         onCheckedChange = {
                             haptics.play(if (it) Haptic.ToggleOn else Haptic.ToggleOff)
                             AppSettings.setEqualizerEnabled(it)
                         },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = MaterialTheme.colorScheme.primary,
-                            checkedBorderColor = MaterialTheme.colorScheme.primary,
-                        ),
                     )
                 },
                 onClick = {
@@ -152,7 +197,72 @@ fun EqualizerScreen(
             label = "equalizerEnabled",
         )
         Column(modifier = Modifier.graphicsLayer { alpha = settingsAlpha }) {
-            Spacer(Modifier.height(18.dp))
+            // The graph: live spectrum, the real response, draggable bands.
+            SettingsGroup(topSpacing = 18.dp, footer = stringResource(R.string.sound_graph_footer)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = ROW_INSET, end = ROW_INSET, top = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnimatedContent(
+                        targetState = profile,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 2 }) togetherWith
+                                (fadeOut(tween(160)) + slideOutVertically(tween(200)) { -it / 2 })
+                        },
+                        label = "profileName",
+                        modifier = Modifier.weight(1f),
+                    ) { shown ->
+                        Text(
+                            text = shown?.localizedLabel() ?: if (mode == EqualizerMode.MANUAL) {
+                                stringResource(R.string.sound_profile_custom)
+                            } else {
+                                EqualizerMode.DYNAMIC.localizedLabel()
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                    LivePill(stringResource(R.string.sound_live))
+                }
+                SoundGraph(
+                    gainsDb = animatedGains,
+                    qs = animatedQs,
+                    bassEffectDb = if (enabled) bassEffectDb else 0f,
+                    showHandles = mode == EqualizerMode.MANUAL,
+                    handleValues = animatedHandles,
+                    enabled = enabled,
+                    live = true,
+                    onBandChange = { band, db ->
+                        AppSettings.setEqualizerBands(bands.toMutableList().also { it[band] = db })
+                    },
+                )
+            }
+
+            // Profiles: the whole sound in one tap.
+            Text(
+                text = stringResource(R.string.sound_profiles),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = GROUP_INSET + 4.dp, end = GROUP_INSET, top = 28.dp, bottom = 9.dp),
+            )
+            ProfileChips(
+                options = SoundProfile.entries,
+                selected = profile,
+                label = { it.localizedLabel() },
+                enabled = true,
+            ) { chosen ->
+                AppSettings.applySoundProfile(chosen)
+            }
+            Text(
+                text = stringResource(R.string.sound_profiles_footer),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = GROUP_INSET + 4.dp, end = GROUP_INSET + 4.dp, top = 8.dp),
+            )
+
+            Spacer(Modifier.height(24.dp))
             SegmentedControl(
                 options = EqualizerMode.entries.map { it.localizedLabel() },
                 selectedIndex = EqualizerMode.entries.indexOf(mode),
@@ -196,10 +306,10 @@ fun EqualizerScreen(
                 EqualizerMode.MANUAL -> {
                     SettingsGroup {
                         SettingsRow(
-                            icon = Icons.Rounded.GraphicEq,
+                            icon = SfIcons.GraphicEq,
                             title = stringResource(R.string.equalizer_preset),
                             value = preset.localizedLabel(),
-                            onClick = { pickingPreset = true },
+                            onClick = onOpenPresets,
                             enabled = enabled,
                         )
                     }
@@ -221,6 +331,71 @@ fun EqualizerScreen(
                             AppSettings.setEqualizerPreset(EqualizerPreset.FLAT)
                         }
                     }
+                }
+            }
+
+            SettingsGroup(
+                header = stringResource(R.string.sound_effects),
+                footer = stringResource(R.string.sound_effects_footer),
+            ) {
+                EffectSlider(
+                    icon = SfIcons.AutoAwesome,
+                    tint = SettingsTint.Yellow,
+                    title = stringResource(R.string.effect_clarity),
+                    subtitle = stringResource(R.string.effect_clarity_subtitle),
+                    value = clarity,
+                    enabled = enabled,
+                    onChange = AppSettings::setSoundClarity,
+                )
+                RowDivider()
+                EffectSlider(
+                    icon = SfIcons.GraphicEq,
+                    tint = SettingsTint.Pink,
+                    title = stringResource(R.string.effect_bass),
+                    subtitle = stringResource(R.string.effect_bass_subtitle),
+                    value = bass,
+                    enabled = enabled,
+                    onChange = AppSettings::setSoundBass,
+                )
+                RowDivider()
+                EffectSlider(
+                    icon = SfIcons.Waves,
+                    tint = SettingsTint.Teal,
+                    title = stringResource(R.string.effect_ambience),
+                    subtitle = stringResource(R.string.effect_ambience_subtitle),
+                    value = ambience,
+                    enabled = enabled,
+                    onChange = AppSettings::setSoundAmbience,
+                )
+                RowDivider()
+                EffectSlider(
+                    icon = SfIcons.SurroundSound,
+                    tint = SettingsTint.Indigo,
+                    title = stringResource(R.string.effect_surround),
+                    subtitle = stringResource(R.string.effect_surround_subtitle),
+                    value = surround,
+                    // Surround has always had its own switch, so it is not
+                    // greyed out with the equaliser.
+                    enabled = true,
+                    onChange = AppSettings::setSurround,
+                )
+                RowDivider()
+                EffectSlider(
+                    icon = SfIcons.VolumeUp,
+                    tint = SettingsTint.Orange,
+                    title = stringResource(R.string.effect_boost),
+                    subtitle = stringResource(R.string.effect_boost_subtitle),
+                    value = boost,
+                    enabled = enabled,
+                    onChange = AppSettings::setSoundBoost,
+                )
+                RowDivider()
+                DestructiveRow(
+                    label = stringResource(R.string.sound_reset_all),
+                    enabled = enabled,
+                ) {
+                    haptics.play(Haptic.Select)
+                    AppSettings.applySoundProfile(SoundProfile.NATURAL)
                 }
             }
 
@@ -250,7 +425,7 @@ fun EqualizerScreen(
             if (!outputStatus.dspAvailable) {
                 SettingsGroup(footer = stringResource(R.string.equalizer_bitstream_footer)) {
                     SettingsRow(
-                        icon = Icons.Rounded.Warning,
+                        icon = SfIcons.Warning,
                         title = stringResource(R.string.equalizer_bitstream_title),
                         subtitle = stringResource(R.string.equalizer_bitstream_subtitle),
                     )
@@ -264,7 +439,7 @@ fun EqualizerScreen(
         // somebody else's equaliser would be claiming ground we do not hold.
         SettingsGroup(footer = stringResource(R.string.system_equalizer_footer)) {
             SettingsRow(
-                icon = Icons.Rounded.GraphicEq,
+                icon = SfIcons.GraphicEq,
                 title = stringResource(R.string.system_equalizer),
                 subtitle = stringResource(R.string.system_equalizer_subtitle),
                 onClick = { openEqualizer(context, sessionId) },
@@ -272,21 +447,6 @@ fun EqualizerScreen(
         }
 
         Spacer(Modifier.height(32.dp))
-    }
-
-    if (pickingPreset) {
-        ModalBottomSheet(
-            onDismissRequest = { pickingPreset = false },
-            containerColor = MaterialTheme.colorScheme.background,
-        ) {
-            PresetSheet(
-                selected = preset,
-                onSelect = {
-                    AppSettings.setEqualizerPreset(it)
-                    pickingPreset = false
-                },
-            )
-        }
     }
 }
 
@@ -324,6 +484,7 @@ private fun TonePad(
     // from where it was the first time this screen composed.
     val latestX by rememberUpdatedState(x)
     val latestY by rememberUpdatedState(y)
+    val currentOnChange by rememberUpdatedState(onChange)
 
     // Spring, not tween: the puck has to keep up with a fast drag and still
     // settle rather than arrive and stop dead.
@@ -360,7 +521,7 @@ private fun TonePad(
                             lastX = newX
                             lastY = newY
                             haptics.play(Haptic.Tick)
-                            onChange(newX, newY)
+                            currentOnChange(newX, newY)
                         }
                     }
                     report(down.position)
@@ -442,7 +603,7 @@ private fun ToneReadout(x: Int, y: Int) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = Icons.Rounded.Waves,
+            imageVector = SfIcons.Waves,
             contentDescription = stringResource(R.string.equalizer_tilt),
             tint = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.size(20.dp),
@@ -455,7 +616,7 @@ private fun ToneReadout(x: Int, y: Int) {
         )
         Spacer(Modifier.width(22.dp))
         Icon(
-            imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+            imageVector = SfIcons.ShowChart,
             contentDescription = stringResource(R.string.equalizer_contour),
             tint = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.size(20.dp),
@@ -501,7 +662,7 @@ private fun ChoiceRow(
         )
         if (selected) {
             Icon(
-                imageVector = Icons.Rounded.Check,
+                imageVector = SfIcons.Check,
                 contentDescription = stringResource(R.string.selected),
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),
@@ -534,7 +695,7 @@ private fun BandSliders(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = ROW_INSET - 4.dp, vertical = 14.dp),
+            .padding(horizontal = 6.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         EqLayout.MANUAL_BANDS_HZ.forEachIndexed { index, hz ->
@@ -586,7 +747,11 @@ private fun BandFader(
     val knobColor = MaterialTheme.colorScheme.background
     val range = EqLayout.MANUAL_RANGE_DB
     // See [TonePad]: the gesture block outlives the composition that made it.
+    // [onChange] too, and that one matters most: the caller's lambda closes
+    // over the whole band list, so a stale copy writes every *other* band
+    // back to whatever it was when this fader first composed.
     val latest by rememberUpdatedState(value)
+    val currentOnChange by rememberUpdatedState(onChange)
 
     Canvas(
         modifier = Modifier
@@ -609,7 +774,7 @@ private fun BandFader(
                             // people are aiming for when they undo a band.
                             haptics.play(Haptic.Tick)
                             last = snapped
-                            onChange(snapped)
+                            currentOnChange(snapped)
                         }
                     }
                     report(down.position)
@@ -717,6 +882,7 @@ private fun BalanceControl(
     val knobColor = MaterialTheme.colorScheme.background
     // See [TonePad]: the gesture block outlives the composition that made it.
     val latest by rememberUpdatedState(balance)
+    val currentOnChange by rememberUpdatedState(onChange)
 
     Column(Modifier.padding(horizontal = ROW_INSET, vertical = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -758,7 +924,7 @@ private fun BalanceControl(
                             if (abs(snapped - last) > 0.004f) {
                                 if (snapped == 0f && last != 0f) haptics.play(Haptic.Tick)
                                 last = snapped
-                                onChange(snapped)
+                                currentOnChange(snapped)
                             }
                         }
                         report(down.position)
@@ -810,66 +976,62 @@ private fun BalanceControl(
 
 // ---- Presets ---------------------------------------------------------------
 
+/**
+ * The preset curves as a page of their own, opened from the Preset row. A pick
+ * applies at once and [onChosen] then leaves the page.
+ */
 @Composable
-private fun PresetSheet(selected: EqualizerPreset, onSelect: (EqualizerPreset) -> Unit) {
-    val haptics = rememberHaptics()
-    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-        Text(
-            text = stringResource(R.string.equalizer_preset),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(start = 22.dp, end = 22.dp, bottom = 14.dp),
-        )
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        // Sixteen curves is taller than the sheet on most phones, and laid
-        // out straight the ones past the fold were simply unreachable. The
-        // title and its rule stay put while the list underneath scrolls;
-        // `fill = false` keeps a short list from stretching the sheet to the
-        // full height it is allowed.
-        Column(
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            EqualizerPreset.entries.forEach { preset ->
-                // Custom is a state the bands can be in, not a curve anyone can
-                // choose, so it is only ever shown when it is the one in force.
-                if (preset == EqualizerPreset.CUSTOM && selected != EqualizerPreset.CUSTOM) {
-                    return@forEach
-                }
-                val chosen = preset == selected
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = preset != EqualizerPreset.CUSTOM) {
-                            haptics.play(Haptic.Select)
-                            onSelect(preset)
-                        }
-                        .padding(horizontal = 22.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = preset.localizedLabel(),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (chosen) {
-                        Icon(
-                            Icons.Rounded.Check,
-                            contentDescription = stringResource(R.string.selected),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
+fun EqualizerPresetPage(
+    onChosen: () -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier,
+) {
+    val selected by AppSettings.equalizerPreset.collectAsStateWithLifecycle()
+    Column(
+        modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(contentPadding),
+    ) {
+        SettingsPageTitle(stringResource(R.string.equalizer_preset))
+        ChoiceGroup(
+            // Custom is a state the bands can be in, not a curve anyone can
+            // choose, so it is only ever listed when it is the one in force.
+            options = EqualizerPreset.entries.filter { it != EqualizerPreset.CUSTOM || selected == EqualizerPreset.CUSTOM },
+            selected = selected,
+            label = { it.localizedLabel() },
+            footer = null,
+            enabled = { it != EqualizerPreset.CUSTOM },
+        ) { preset ->
+            AppSettings.setEqualizerPreset(preset)
+            onChosen()
         }
-        }
+        Spacer(Modifier.height(32.dp))
     }
 }
+
+@Composable
+private fun SoundProfile.localizedLabel(): String = soundProfileLabel(this)
+
+/** A profile's name, for the page and the player's Sound sheet alike. */
+@Composable
+internal fun soundProfileLabel(profile: SoundProfile): String = with(profile) { stringResource(
+    when (this) {
+        SoundProfile.NATURAL -> R.string.profile_natural
+        SoundProfile.SIGNATURE -> R.string.profile_signature
+        SoundProfile.BASS_BOOST -> R.string.profile_bass_boost
+        SoundProfile.VOCAL -> R.string.profile_vocal
+        SoundProfile.PARTY -> R.string.profile_party
+        SoundProfile.ROCK -> R.string.profile_rock
+        SoundProfile.HIP_HOP -> R.string.profile_hip_hop
+        SoundProfile.POP -> R.string.profile_pop
+        SoundProfile.ACOUSTIC -> R.string.profile_acoustic
+        SoundProfile.CLASSICAL -> R.string.profile_classical
+        SoundProfile.PODCAST -> R.string.profile_podcast
+        SoundProfile.LATE_NIGHT -> R.string.profile_late_night
+        SoundProfile.SMALL_SPEAKERS -> R.string.profile_small_speakers
+    },
+) }
 
 @Composable
 private fun EqualizerMode.localizedLabel(): String = stringResource(
@@ -891,6 +1053,7 @@ private fun EqualizerPreset.localizedLabel(): String = stringResource(
         EqualizerPreset.TREBLE_CUT -> R.string.eq_preset_treble_cut
         EqualizerPreset.LOUDNESS -> R.string.eq_preset_loudness
         EqualizerPreset.SPOKEN_WORD -> R.string.eq_preset_spoken_word
+        EqualizerPreset.POP -> R.string.eq_preset_pop
         EqualizerPreset.ELECTRONIC -> R.string.eq_preset_electronic
         EqualizerPreset.ROCK -> R.string.eq_preset_rock
         EqualizerPreset.HIP_HOP -> R.string.eq_preset_hip_hop
@@ -906,9 +1069,9 @@ private val PAD_HEIGHT = 230.dp
 private val PUCK_RADIUS = 19.dp
 private val DOT_RADIUS = 2.5.dp
 private val FADER_HEIGHT = 150.dp
-private val FADER_WIDTH = 34.dp
+private val FADER_WIDTH = 26.dp
 private val TRACK_WIDTH = 5.dp
-private val KNOB_RADIUS = 10.dp
+private val KNOB_RADIUS = 9.dp
 
 /** How close to flat a band has to be dragged before it snaps there. */
 private const val ZERO_DETENT_DB = 0.6f

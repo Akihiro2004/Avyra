@@ -18,8 +18,6 @@ import androidx.compose.ui.platform.LocalView
 
 internal fun uptimeMillis(): Long = SystemClock.uptimeMillis()
 
-internal fun elapsedRealtimeMillis(): Long = SystemClock.elapsedRealtime()
-
 // RenderEffect, API 31+; `Modifier.blur` is a no-op below it.
 internal val renderEffectBlurSupported: Boolean
     get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -59,7 +57,7 @@ internal fun appLanguageTag(): String {
  * reaches first while both are enabled.
  */
 @Composable
-internal fun PlayerBackHandler(enabled: Boolean, onBack: () -> Unit) {
+fun PlayerBackHandler(enabled: Boolean, onBack: () -> Unit) {
     BackHandler(enabled = enabled, onBack = onBack)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val view = LocalView.current
@@ -113,3 +111,10 @@ internal fun DrawScope.clipShiftedDown(
         translate(top = dy) { block() }
     }
 }
+
+/**
+ * A touch drag is the only thing that can move this platform's drawer, and a
+ * drag is also how the list inside it scrolls — so a finger that runs out of
+ * list has to take the drawer with it. See [PlayerDrawer].
+ */
+internal val drawerFollowsListScroll: Boolean get() = true

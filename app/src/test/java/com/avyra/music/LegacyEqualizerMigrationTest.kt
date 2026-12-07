@@ -6,21 +6,24 @@ import org.junit.Test
 
 class LegacyEqualizerMigrationTest {
 
+    private val sevenBandHz = listOf(60f, 150f, 400f, 1_000f, 2_500f, 6_000f, 14_000f)
+
     @Test
-    fun `flat ten-band curve stays flat`() {
-        assertEquals(List(7) { 0f }, AppSettings.fromLegacyTenBand(List(10) { 0f }))
+    fun `flat seven-band curve stays flat`() {
+        assertEquals(List(10) { 0f }, AppSettings.resampleBands(List(7) { 0f }, sevenBandHz))
     }
 
     @Test
-    fun `old curve is sampled at the new centres`() {
-        // A straight tilt in log-frequency, 1 dB per octave from 31 Hz.
-        val tilt = listOf(0f, 1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f)
-        val migrated = AppSettings.fromLegacyTenBand(tilt)
-        assertEquals(7, migrated.size)
-        // 1 kHz is an old centre, so it keeps its value exactly.
-        assertEquals(5f, migrated[3], 0.01f)
-        // 14 kHz sits between 8 and 16 kHz.
-        assertEquals(8.81f, migrated[6], 0.01f)
+    fun `seven-band curve is sampled at the ten new centres`() {
+        // Rising one step per old band.
+        val tilt = listOf(0f, 1f, 2f, 3f, 4f, 5f, 6f)
+        val migrated = AppSettings.resampleBands(tilt, sevenBandHz)
+        assertEquals(10, migrated.size)
+        // 1 kHz is a centre in both layouts, so it keeps its value exactly.
+        assertEquals(3f, migrated[5], 0.01f)
+        // Below the old bottom and above the old top, the end values hold.
+        assertEquals(0f, migrated[0], 0.01f)
+        assertEquals(6f, migrated[9], 0.01f)
         // Every step rises, as the tilt does.
         assertEquals(migrated.sorted(), migrated)
     }

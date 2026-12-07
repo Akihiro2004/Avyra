@@ -76,13 +76,33 @@ object BiniLyrics {
         val body = lyricsGet(url.toString()) ?: return@withContext null
         val response = runCatching { lyricsJson.decodeFromString<Response>(body) }.getOrNull()
             ?: return@withContext null
-        response.results?.firstOrNull()
+        val results = response.results.orEmpty()
+        if (!isrc.isNullOrBlank()) results.firstOrNull() else best(results, title, artist, durationMs)
     }
 
-    /** The document a search already found, fetched and parsed. */
-    suspend fun lyricsFor(hit: Hit): Match? = withContext(Dispatchers.IO) {
+    /**
+     * The search by name can put a different recording first. So a hit is taken only if it
+     * passes the checks in [LrcRed.best].
+     */
+    fun best(results: List<Hit>, title: String, artist: String, durationMs: Long): Hit? {
+        val asLrcRed = results.map {
+            LrcRed.Hit(isrc = it.isrc, title = it.trackName, artist = it.artistName, duration = it.duration?.toDouble())
+        }
+        val match = LrcRed.best(asLrcRed, title, artist, durationMs) ?: return null
+        return results.firstOrNull { it.isrc == match.isrc }
+    }
+
+    /**
+     * The document a search already found, fetched and parsed. These are
+     * [LrcRed]'s own files now, so [LyricsRepository] passes a [get] that
+     * shares the one download between the two.
+     */
+    suspend fun lyricsFor(
+        hit: Hit,
+        get: suspend (String) -> String? = { lyricsGet(it) },
+    ): Match? = withContext(Dispatchers.IO) {
         val document = hit.lyricsUrl?.takeIf { it.isNotBlank() } ?: return@withContext null
-        val ttml = lyricsGet(document) ?: return@withContext null
+        val ttml = get(document) ?: return@withContext null
         val lines = TtmlLyrics.parse(ttml).takeIf { it.isNotEmpty() } ?: return@withContext null
         Match(hit.isrc?.takeIf { it.isNotBlank() }, lines)
     }
@@ -93,7 +113,8 @@ object BiniLyrics {
         durationMs: Long,
         album: String? = null,
         isrc: String? = null,
-    ): Match? = identify(title, artist, durationMs, album, isrc)?.let { lyricsFor(it) }
+        get: suspend (String) -> String? = { lyricsGet(it) },
+    ): Match? = identify(title, artist, durationMs, album, isrc)?.let { lyricsFor(it, get) }
 
     @Serializable
     data class Response(

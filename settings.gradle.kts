@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "Avyra"
 include(":app")
+include(":tv")

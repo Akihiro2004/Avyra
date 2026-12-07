@@ -62,6 +62,19 @@ object LastPlayed {
     }
 
     /**
+     * The slice handed to a controller asking to resume (a car, a headset):
+     * 25 behind, the current one and 50 ahead. Much smaller than [window],
+     * because it crosses Binder as fully-described MediaItems and a queue of
+     * thousands is a multi-megabyte payload a head unit can choke on.
+     */
+    internal fun resumeWindow(size: Int, index: Int): IntRange {
+        if (size <= 0) return IntRange.EMPTY
+        val safeIndex = index.coerceIn(0, size - 1)
+        val start = (safeIndex - RESUME_BEHIND).coerceAtLeast(0)
+        return start until (safeIndex + 1 + RESUME_AHEAD).coerceAtMost(size)
+    }
+
+    /**
      * Replaces the saved queue. [songs] is already the window to keep — see
      * [window] — and [index] is the playing track's place within it.
      */
@@ -296,6 +309,8 @@ object LastPlayed {
      */
     private const val KEEP_BEHIND = 200
     private const val KEEP_AHEAD = 2_000
+    private const val RESUME_BEHIND = 25
+    private const val RESUME_AHEAD = 50
     private const val PREFS_NAME = "avyra_last_played"
     private const val QUEUE_FILE = "last_queue.json"
     private const val KEY_LEGACY_QUEUE = "queue"

@@ -5,9 +5,9 @@ import android.os.SystemClock
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
 import com.avyra.music.AvyraApplication
 import com.avyra.music.BuildConfig
+import com.avyra.music.auth.EncryptedPrefs
 import com.avyra.music.data.DebugLog as Log
 import com.avyra.music.data.settings.AppSettings
 import io.ktor.client.HttpClient
@@ -31,6 +31,7 @@ import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +59,6 @@ import kotlinx.serialization.json.put
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import java.net.URI
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -451,24 +451,63 @@ object ListenTogether {
 
     private var isScreenActive: Boolean = false
     private var healthMonitorJob: Job? = null
+    private var lastHealthProbeMs = 0L
     private val resolutionMutex = Mutex()
     private var activeResolutionJob: Job? = null
     private var resolutionGeneration = 0L
 
     fun setScreenActive(active: Boolean) {
         isScreenActive = active
-        if (active) {
+        if (active && !shouldSkipIdleProbe(
+                screenActive = true,
+                connectionLive = _state.value.connection == Connection.LIVE,
+                inParty = _state.value.code != null,
+                metered = runCatching { AppSettings.meteredConnection.value }.getOrNull(),
+            )
+        ) {
             refreshServerHealth(showChecking = false)
         }
+    }
+
+    /**
+     * Whether the periodic idle health poll should be skipped.
+     *
+     * Pure so it can be unit-tested without Android. Issue #788: the old
+     * monitor polled `/healthz` every 10s whenever the screen was open, even
+     * on metered data with no party. The socket itself proves reachability
+     * while live, and nothing reads the status row unless the screen is open.
+     */
+    internal fun shouldSkipIdleProbe(
+        screenActive: Boolean,
+        connectionLive: Boolean,
+        inParty: Boolean,
+        metered: Boolean?,
+    ): Boolean {
+        if (!screenActive) return true
+        if (connectionLive) return true
+        if (!inParty && metered == true) return true
+        return false
     }
 
     private fun startHealthMonitor() {
         healthMonitorJob?.cancel()
         healthMonitorJob = scope.launch {
             while (isActive) {
-                val delayMs = if (isScreenActive) 10_000L else 30_000L
-                delay(delayMs)
-                refreshServerHealth(showChecking = false)
+                delay(HEALTH_POLL_INTERVAL_MS)
+                // Nobody is looking at the status row unless the screen is open,
+                // and every poll is a request to a server shared by every install.
+                // A live party socket already proves the server is reachable.
+                // Off-party polls are also skipped on metered connections (#788).
+                val snapshot = _state.value
+                if (!shouldSkipIdleProbe(
+                        screenActive = isScreenActive,
+                        connectionLive = snapshot.connection == Connection.LIVE,
+                        inParty = snapshot.code != null,
+                        metered = runCatching { AppSettings.meteredConnection.value }.getOrNull(),
+                    )
+                ) {
+                    refreshServerHealth(showChecking = false)
+                }
             }
         }
     }
@@ -544,6 +583,9 @@ object ListenTogether {
     }
 
     fun refreshServerHealth(showChecking: Boolean = false) {
+        val now = clock.nowMs()
+        if (!showChecking && now - lastHealthProbeMs < HEALTH_MIN_GAP_MS) return
+        lastHealthProbeMs = now
         scope.launch {
             val (job, _) = resolutionMutex.withLock {
                 activeResolutionJob?.cancel()
@@ -611,13 +653,45 @@ object ListenTogether {
     }
 
     private lateinit var prefs: SharedPreferences
+    private lateinit var appContext: Context
     private var token: String? = null
+
+    /**
+     * The party token is a bearer credential — presenting it is what rejoins a
+     * membership now — so it is kept in the Keystore-backed store rather than in
+     * plain preferences, and a copy left by an earlier build is migrated out of
+     * the plain one on first read.
+     *
+     * There is deliberately no plaintext fallback: when the Keystore is
+     * unavailable the token is simply not persisted, and the next join starts a
+     * fresh membership instead of leaving a credential readable on disk.
+     */
+    private fun readStoredToken(): String? {
+        val legacy = prefs.getString(KEY_TOKEN, null)
+        val secure = EncryptedPrefs.openSecure(appContext, SECRET_PREFS)
+        if (legacy != null) {
+            prefs.edit().remove(KEY_TOKEN).apply()
+            secure?.edit()?.putString(KEY_TOKEN, legacy)?.apply()
+            return legacy
+        }
+        return secure?.getString(KEY_TOKEN, null)
+    }
+
+    private fun writeStoredToken(value: String?) {
+        val secure = EncryptedPrefs.openSecure(appContext, SECRET_PREFS) ?: return
+        if (value == null) {
+            secure.edit().remove(KEY_TOKEN).apply()
+        } else if (!secure.edit().putString(KEY_TOKEN, value).commit()) {
+            Log.w(TAG, "could not store the party token")
+        }
+    }
 
     @Volatile
     private var session: DefaultClientWebSocketSession? = null
     private var socketJob: Job? = null
 
     fun init(context: Context) {
+        appContext = context.applicationContext
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val rawSaved = prefs.getString(KEY_SERVER, null)?.trim().orEmpty()
         val normalizedSaved = when (val res = parseAndNormalizeServerUrl(rawSaved)) {
@@ -632,8 +706,9 @@ object ListenTogether {
         }
 
         val code = prefs.getString(KEY_CODE, null)
-        val saved = prefs.getString(KEY_TOKEN, null)
-        prefs.edit().remove(KEY_CODE).remove(KEY_TOKEN).apply()
+        val saved = readStoredToken()
+        prefs.edit().remove(KEY_CODE).apply()
+        writeStoredToken(null)
         if (!code.isNullOrBlank() && !saved.isNullOrBlank()) {
             releaseStaleSlot(code, saved)
         }
@@ -644,26 +719,35 @@ object ListenTogether {
                 manager.registerDefaultNetworkCallback(
                     object : ConnectivityManager.NetworkCallback() {
                         override fun onAvailable(network: Network) {
-                            refreshServerHealth(showChecking = false)
+                            // A real network switch is worth one recheck, unless
+                            // it would be skipped as idle anyway (#788).
+                            val snapshot = _state.value
+                            if (!shouldSkipIdleProbe(
+                                    screenActive = isScreenActive,
+                                    connectionLive = snapshot.connection == Connection.LIVE,
+                                    inParty = snapshot.code != null,
+                                    metered = runCatching { AppSettings.meteredConnection.value }.getOrNull(),
+                                )
+                            ) {
+                                refreshServerHealth(showChecking = false)
+                            }
                         }
                         override fun onLost(network: Network) {
                             _serverConnectionState.value = ServerConnectionState.Offline
                             _serverStatus.value = ServerStatus(Health.OFFLINE)
                         }
-                        override fun onCapabilitiesChanged(
-                            network: Network,
-                            capabilities: NetworkCapabilities,
-                        ) {
-                            if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-                                refreshServerHealth(showChecking = false)
-                            }
-                        }
+                        // onCapabilitiesChanged is deliberately not handled: it fires on
+                        // every signal-strength change, and each one used to cost a
+                        // /healthz request. onAvailable covers a real network switch.
                     }
                 )
             }
         }
 
         startHealthMonitor()
+        // One resolution per process so create/join targets the right server
+        // (custom vs default fallback) without opening the screen first. The
+        // periodic monitor above is what was draining in #788, not this.
         refreshServerHealth(showChecking = true)
     }
 
@@ -763,7 +847,7 @@ object ListenTogether {
     }
 
     private suspend fun doCreateOnServer(serverBase: String, nickname: String, maxMembers: Int): String {
-        val who = identity(nickname) ?: throw PartyException("not_signed_in", "Sign in to listen together.")
+        val who = identity(nickname, serverBase) ?: throw PartyException("not_signed_in", "Sign in to listen together.")
         if (serverBase.isBlank()) throw PartyException("no_server", "Set the party server address first.")
         val membership = post(
             "$serverBase/api/parties",
@@ -776,10 +860,8 @@ object ListenTogether {
         withContext(NonCancellable) {
             activePartyServerBase = serverBase
             token = membership.token
-            prefs.edit()
-                .putString(KEY_CODE, membership.code)
-                .putString(KEY_TOKEN, membership.token)
-                .apply()
+            prefs.edit().putString(KEY_CODE, membership.code).apply()
+            writeStoredToken(membership.token)
             clock.reset()
             _state.value = State(
                 code = membership.code,
@@ -818,7 +900,7 @@ object ListenTogether {
     }
 
     private suspend fun doJoinOnServer(serverBase: String, code: String, nickname: String): String {
-        val who = identity(nickname) ?: throw PartyException("not_signed_in", "Sign in to listen together.")
+        val who = identity(nickname, serverBase) ?: throw PartyException("not_signed_in", "Sign in to listen together.")
         if (serverBase.isBlank()) throw PartyException("no_server", "Set the party server address first.")
         val cleaned = code.filter { it.isLetterOrDigit() }.uppercase()
         if (cleaned.length != CODE_LENGTH) {
@@ -828,15 +910,14 @@ object ListenTogether {
         val membership = post(
             "$serverBase/api/parties/$cleaned/join",
             JoinRequest(who.userId, who.deviceId, who.name, who.avatar),
+            storedTokenFor(cleaned),
         )
 
         withContext(NonCancellable) {
             activePartyServerBase = serverBase
             token = membership.token
-            prefs.edit()
-                .putString(KEY_CODE, membership.code)
-                .putString(KEY_TOKEN, membership.token)
-                .apply()
+            prefs.edit().putString(KEY_CODE, membership.code).apply()
+            writeStoredToken(membership.token)
             clock.reset()
             _state.value = State(
                 code = membership.code,
@@ -882,13 +963,6 @@ object ListenTogether {
         nickname: String = nickname(),
     ): SwitchPartyResult = switchMutex.withLock {
         withContext(Dispatchers.IO) {
-            val who = identity(nickname)
-                ?: return@withContext if (_state.value.inParty) {
-                    SwitchPartyResult.TargetFailedRecovered(_state.value.code.orEmpty(), "Sign in to listen together.")
-                } else {
-                    SwitchPartyResult.TargetFailedNoParty("Sign in to listen together.")
-                }
-
             val normTarget = when (val res = parseAndNormalizeServerUrl(targetCustomServer)) {
                 is ServerUrlValidationResult.Valid -> res.normalizedUrl
                 is ServerUrlValidationResult.Invalid -> return@withContext if (_state.value.inParty) {
@@ -906,6 +980,13 @@ object ListenTogether {
                     SwitchPartyResult.TargetFailedNoParty("Target server address is invalid or missing.")
                 }
             }
+
+            val who = identity(nickname, targetBase)
+                ?: return@withContext if (_state.value.inParty) {
+                    SwitchPartyResult.TargetFailedRecovered(_state.value.code.orEmpty(), "Sign in to listen together.")
+                } else {
+                    SwitchPartyResult.TargetFailedNoParty("Sign in to listen together.")
+                }
 
             val cleanedTargetCode = targetCode.filter { it.isLetterOrDigit() }.uppercase()
             if (cleanedTargetCode.length != CODE_LENGTH) {
@@ -934,6 +1015,7 @@ object ListenTogether {
                 post(
                     "$targetBase/api/parties/$cleanedTargetCode/join",
                     JoinRequest(who.userId, who.deviceId, who.name, who.avatar),
+                    storedTokenFor(cleanedTargetCode),
                 )
             }
 
@@ -969,10 +1051,8 @@ object ListenTogether {
 
                 // Commit new party session
                 token = membership.token
-                prefs.edit()
-                    .putString(KEY_CODE, membership.code)
-                    .putString(KEY_TOKEN, membership.token)
-                    .apply()
+                prefs.edit().putString(KEY_CODE, membership.code).apply()
+                writeStoredToken(membership.token)
                 clock.reset()
                 _state.value = State(
                     code = membership.code,
@@ -1004,7 +1084,8 @@ object ListenTogether {
             clock.reset()
             token = null
             activePartyServerBase = null
-            prefs.edit().remove(KEY_CODE).remove(KEY_TOKEN).apply()
+            prefs.edit().remove(KEY_CODE).apply()
+            writeStoredToken(null)
             _state.value = State()
             if (code != null && held != null) {
                 releaseStaleSlotOnServer(currentServer, code, held)
@@ -1194,8 +1275,11 @@ object ListenTogether {
             // that it has not been measured since.
             clock.reset()
             _state.update { it.copy(clockSynced = false) }
-            delay(backoffMs)
-            backoffMs = (backoffMs * 2).coerceAtMost(20_000L)
+            // Jittered, or every client that lost the socket in the same outage
+            // retries at the same instants and a recovering server is hit by the
+            // whole crowd at once.
+            delay(backoffMs / 2 + Random.nextLong(backoffMs + 1))
+            backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
         }
     }
 
@@ -1411,7 +1495,10 @@ object ListenTogether {
      * which Google account it stands for, and a party server that accumulated
      * real account identifiers would be holding something it has no use for.
      */
-    private fun identity(nickname: String = nickname()): Identity? {
+    private fun identity(
+        nickname: String = nickname(),
+        serverBase: String = activePartyServerBase ?: resolveHttpBase(effectiveIdleServerBase()),
+    ): Identity? {
         val store = AvyraApplication.authStore
         if (!store.isSignedIn) return null
         val account = store.activeSession ?: return null
@@ -1422,9 +1509,16 @@ object ListenTogether {
             ?: account.name.takeIf { it.isNotBlank() }
             ?: account.email.substringBefore('@').takeIf { it.isNotBlank() }
             ?: return null
+        // Fail closed when secure pseudonym storage is unavailable. Never fall
+        // back to a raw account/device identifier or a plaintext key.
+        val secret = pseudonymSecret() ?: return null
         return Identity(
-            userId = sha256("${account.accountId}:${profile?.profileId.orEmpty()}").take(32),
-            deviceId = deviceId(),
+            userId = PartyPseudonyms.derive(
+                secret,
+                serverBase,
+                "user:${account.accountId}:${profile?.profileId.orEmpty()}",
+            ),
+            deviceId = PartyPseudonyms.derive(secret, serverBase, "device:${deviceId()}"),
             name = name,
             avatar = profile?.avatar?.takeIf { it.startsWith("http") },
         )
@@ -1513,6 +1607,41 @@ object ListenTogether {
         }
     }
 
+    /**
+     * Local derivation key for [PartyPseudonyms]. It is held in the same
+     * Keystore-backed store as the other credentials, with a one-time
+     * migration from the earlier plain preference. It never leaves the device
+     * and is backup-excluded; losing it only gives the party a new pseudonym.
+     */
+    private fun pseudonymSecret(): String? {
+        cachedPseudonymSecret?.let { return it }
+        // Serialised: canJoin()/myAvatarUrl() run on the UI thread while a
+        // create or join runs on IO. Two first-ever calls racing would each
+        // generate and commit their own key, and the loser's caller would
+        // build an identity from a key that was immediately overwritten — a
+        // host who created a party under pseudonym A, then rejoins as B.
+        // Cached once verified: every identity() reopening the encrypted
+        // store was a Keystore round trip, some of them during composition.
+        return synchronized(pseudonymSecretLock) {
+            cachedPseudonymSecret ?: run {
+                val secure = EncryptedPrefs.openSecure(appContext, SECRET_PREFS) ?: return@run null
+                PartySecretStore(
+                    readSecure = { secure.getString(KEY_PSEUDONYM_SECRET, null) },
+                    writeSecureVerified = { value ->
+                        secure.edit().putString(KEY_PSEUDONYM_SECRET, value).commit() &&
+                            secure.getString(KEY_PSEUDONYM_SECRET, null) == value
+                    },
+                    readLegacy = { prefs.getString(KEY_PSEUDONYM_SECRET, null) },
+                    removeLegacy = { prefs.edit().remove(KEY_PSEUDONYM_SECRET).apply() },
+                ).secretOrNull()
+            }?.also { cachedPseudonymSecret = it }
+        }
+    }
+
+    /** Verified pseudonym key; null until first read, and never cached as a failure. */
+    @Volatile private var cachedPseudonymSecret: String? = null
+    private val pseudonymSecretLock = Any()
+
     private fun recordActivity(entry: PartyActivity) {
         val next = (listOf(entry) + _activity.value).take(100)
         _activity.value = next
@@ -1562,9 +1691,30 @@ object ListenTogether {
         }
     }
 
-    private suspend fun post(url: String, body: JoinRequest): PartyMembership {
+    /**
+     * The token this device was issued for [code], when it is still the party
+     * on screen. Rejoining is authenticated with it: the server no longer hands
+     * a membership to whoever presents its device id.
+     */
+    private fun storedTokenFor(code: String): String? {
+        if (prefs.getString(KEY_CODE, null) != code) return null
+        // The live membership's token first. Where the Keystore is unusable
+        // the token is deliberately never persisted, so reading storage alone
+        // would rejoin the party this device is in with no credential and be
+        // refused (401 rejoin_denied) while the valid token sits in memory.
+        return token?.takeIf { it.isNotBlank() }
+            ?: readStoredToken()?.takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun post(
+        url: String,
+        body: JoinRequest,
+        rejoinToken: String? = null,
+    ): PartyMembership {
+
         val response = http.post(url) {
             contentType(ContentType.Application.Json)
+            if (rejoinToken != null) header("Authorization", "Bearer $rejoinToken")
             setBody(body)
         }
         if (!response.status.isSuccess()) throw response.toPartyException()
@@ -1632,10 +1782,6 @@ object ListenTogether {
             .replaceFirst("http://", "ws://")
     }
 
-    private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray())
-        .joinToString("") { "%02x".format(it) }
-
     const val CODE_LENGTH = 6
 
     private const val TAG = "ListenTogether"
@@ -1651,6 +1797,8 @@ object ListenTogether {
     private const val KEY_CODE = "party_code"
     private const val KEY_TOKEN = "party_token"
     private const val KEY_DEVICE = "device_id"
+    private const val KEY_PSEUDONYM_SECRET = "pseudonym_secret"
+    private const val SECRET_PREFS = "avyra_party_secret"
     private const val KEY_NICKNAME = "party_nickname"
     private const val KEY_KICKED = "party_kicked_until"
 
@@ -1658,6 +1806,12 @@ object ListenTogether {
     private const val KICK_BLOCK_MS = 24L * 60 * 60 * 1000
 
     private const val PING_INTERVAL_MS = 15_000L
+    // Polled only while the Listen Together screen is open and no party socket is
+    // live (see shouldSkipIdleProbe), so 10s costs nothing when nobody is looking.
+    private const val HEALTH_POLL_INTERVAL_MS = 10_000L
+    // Debounces rapid screen toggles and network-callback bursts. Must stay at or
+    // below the poll interval, or the debounce silently stretches the poll.
+    private const val HEALTH_MIN_GAP_MS = 5_000L
     private const val REPORT_INTERVAL_MS = 10_000L
     private const val HEALTH_TIMEOUT_MS = 45_000L
 }

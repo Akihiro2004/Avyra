@@ -110,9 +110,10 @@ private val PreviewSong = Song(
 
 private val PreviewTabs = listOf(
     BottomTab("Play", AvyraIcons.Play),
-    BottomTab("Explore", AvyraIcons.Explore),
-    BottomTab("Library", AvyraIcons.Library),
-    BottomTab("Search", AvyraIcons.Search),
+    BottomTab("Explore", AvyraIcons.TabExplore),
+    BottomTab("Radio", AvyraIcons.TabRadio),
+    BottomTab("Library", AvyraIcons.TabLibrary),
+    BottomTab("Search", AvyraIcons.TabSearch),
 )
 
 /**
@@ -135,7 +136,7 @@ private fun ChromeStack(scrolled: Boolean, withMiniPlayer: Boolean) {
         )
         FrostedTopBar(
             title = "Listen Now",
-            scrolled = scrolled,
+            scrolled = { scrolled },
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
@@ -297,13 +298,13 @@ private fun TopBarBackdropPreview() {
                 .background(MaterialTheme.colorScheme.background),
         ) {
             Box(Modifier.height(160.dp)) {
-                FrostedTopBar(title = "At rest", scrolled = false)
+                FrostedTopBar(title = "At rest", scrolled = { false })
             }
             Box(Modifier.height(160.dp)) {
-                FrostedTopBar(title = "Scrolled", scrolled = true)
+                FrostedTopBar(title = "Scrolled", scrolled = { true })
             }
             Box(Modifier.height(160.dp)) {
-                FrostedTopBar(title = "Pushed page", scrolled = true, onBack = {})
+                FrostedTopBar(title = "Pushed page", scrolled = { true }, onBack = {})
             }
         }
     }

@@ -89,28 +89,38 @@ object LrcLib {
      * with nothing after it closes the final line, so it always survives.
      */
     fun parseLrc(lrc: String): List<LyricLine> {
-        val all = lrc.lineSequence().mapNotNull { line ->
-            val match = STAMP.find(line) ?: return@mapNotNull null
-            val (minutes, seconds, fraction) = match.destructured
-            // Two digits mean centiseconds, three mean milliseconds.
-            val fractionMs = when (fraction.length) {
-                2 -> fraction.toLong() * 10
-                3 -> fraction.toLong()
-                else -> 0L
-            }
-            val body = line.substring(match.range.last + 1)
+        val all = lrc.lineSequence().flatMap { line ->
+            // `[00:12.00][00:45.00]Chorus` is one line sung at each stamp: the
+            // compressed form many LRC files use for a repeated chorus.
+            // Some writers put a space between the stamps; only words end the run.
+            val stamps = generateSequence(STAMP.find(line)) { previous ->
+                STAMP.find(line, previous.range.last + 1)?.takeIf {
+                    line.substring(previous.range.last + 1, it.range.first).isBlank()
+                }
+            }.toList()
+            if (stamps.isEmpty()) return@flatMap emptySequence()
+            val body = line.substring(stamps.last().range.last + 1)
             // Detect the RTL marker that was written by [toEnhancedLrc].
             val (text, alignment) = stripAlignmentMarker(body)
-            LyricLine(
-                timeMs = minutes.toLong() * 60_000 + seconds.toLong() * 1_000 + fractionMs,
-                // Stripped rather than rebuilt from the runs below: the spacing
-                // and punctuation between two words belong to the line, and
-                // re-joining the words with single spaces would quietly rewrite
-                // a line that never had them.
-                text = text.replace(WORD_STAMP, "").trim(),
-                words = parseWordRuns(text),
-                alignment = alignment,
-            )
+            stamps.asSequence().map { match ->
+                val (minutes, seconds, fraction) = match.destructured
+                // Two digits mean centiseconds, three mean milliseconds.
+                val fractionMs = when (fraction.length) {
+                    2 -> fraction.toLong() * 10
+                    3 -> fraction.toLong()
+                    else -> 0L
+                }
+                LyricLine(
+                    timeMs = minutes.toLong() * 60_000 + seconds.toLong() * 1_000 + fractionMs,
+                    // Stripped rather than rebuilt from the runs below: the spacing
+                    // and punctuation between two words belong to the line, and
+                    // re-joining the words with single spaces would quietly rewrite
+                    // a line that never had them.
+                    text = text.replace(WORD_STAMP, "").trim(),
+                    words = parseWordRuns(text),
+                    alignment = alignment,
+                )
+            }
         }.sortedBy { it.timeMs }.toList()
 
         val kept = all.filterIndexed { index, line ->
@@ -177,14 +187,16 @@ object LrcLib {
             val until = marks.getOrNull(index + 1)?.range?.first ?: body.length
             msOf(mark) to body.substring(mark.range.last + 1, until)
         }
-        return runs.mapIndexedNotNull { index, (startMs, text) ->
-            if (text.isBlank()) return@mapIndexedNotNull null
-            // The next run's stamp is this word's end — including when that run
-            // is the closing terminator, which is the only thing that gives the
-            // last word of a line an end at all.
-            val endMs = runs.getOrNull(index + 1)?.first ?: startMs
-            LyricWord(startMs = startMs, endMs = maxOf(endMs, startMs), text = text.trim())
-        }
+        // The next run's stamp is this one's end — including when that run is
+        // the closing terminator, which is the only thing that gives the last
+        // word of a line an end at all. A run with no space after it is one
+        // syllable of a word that carries on, which is how [toEnhancedLrc]
+        // writes a word whose syllables were timed apart.
+        return wordsFromRuns(
+            runs.mapIndexed { index, (startMs, text) ->
+                TimedRun(startMs, runs.getOrNull(index + 1)?.first ?: startMs, text)
+            },
+        )
     }
 
     private fun msOf(mark: MatchResult): Long {

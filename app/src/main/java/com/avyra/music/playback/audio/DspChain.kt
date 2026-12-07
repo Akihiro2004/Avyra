@@ -1,5 +1,7 @@
 package com.avyra.music.playback.audio
 
+import com.avyra.music.playback.SoundEffectsProcessor
+
 import android.util.Log
 import com.avyra.music.BuildConfig
 import com.avyra.music.playback.EqualizerProcessor
@@ -11,7 +13,8 @@ import com.avyra.music.playback.TransitionFilterProcessor
  * Composite DSP chain executing Avyra's custom audio processors in their canonical sequence:
  *
  * AudioBlock(Float32) -> SpatialAudioProcessor -> EqualizerProcessor
- *   -> TransitionFilterProcessor -> LoudnessProcessor -> AudioBlock(Float32)
+ *   -> SoundEffectsProcessor -> TransitionFilterProcessor -> LoudnessProcessor
+ *   -> AudioBlock(Float32)
  *
  * Operates purely on in-place Float32 audio blocks without intermediate fixed-point quantization,
  * preserving full dynamic range and headroom.
@@ -20,6 +23,8 @@ import com.avyra.music.playback.TransitionFilterProcessor
  * player levels the track *it* is playing, so the two sides of a crossfade are
  * each levelled for their own song — see [LoudnessProcessor]. Last because its
  * limiter has to see the signal every other stage has finished shaping.
+ * That limiter is also the equaliser's: [EqualizerProcessor] only takes back
+ * half of a boost, and while it is shaping the signal the limiter stays on.
  *
  * ## Staying out of the way
  *
@@ -34,6 +39,10 @@ class DspChain(
     val equalizer: EqualizerProcessor = EqualizerProcessor(),
     val transition: TransitionFilterProcessor = TransitionFilterProcessor(),
     val loudness: LoudnessProcessor = LoudnessProcessor(),
+    /** Clarity, Bass, Ambience and Dynamic Boost, after the listener's EQ. */
+    val effects: SoundEffectsProcessor = SoundEffectsProcessor(),
+    /** Whether this chain's player is the one being heard — only it feeds [SpectrumTap]. */
+    private val isAudible: () -> Boolean = { true },
 ) : FloatAudioProcessor {
 
     private var currentSampleRate: Int = 0
@@ -43,6 +52,7 @@ class DspChain(
         this.currentSampleRate = sampleRate
         spatial.configure(sampleRate, channelCount)
         equalizer.configure(sampleRate, channelCount)
+        effects.configure(sampleRate, channelCount)
         transition.configure(sampleRate, channelCount)
         loudness.configure(sampleRate, channelCount)
     }
@@ -77,14 +87,26 @@ class DspChain(
 
         spatial.process(block)
         equalizer.process(block)
+        effects.process(block)
         transition.process(block)
+        // The equaliser, the effects and the spatial widener leave their overs in place for
+        // the stages after them to see; the loudness stage's limiter catches whatever survives.
+        // Transition filtering and echo can push the mix past full scale too.
+        loudness.holdLimiter = effects.isShaping || dspNeedsLimiter(
+            equalizerShaping = equalizer.isShaping,
+            spatialEnabled = spatial.enabled,
+            transitionFiltering = transition.isFiltering,
+            echoEngaged = transition.isEchoing,
+        )
         loudness.process(block)
+        if (SpectrumTap.listening && isAudible()) SpectrumTap.push(block, currentSampleRate)
     }
 
     @Suppress("DEPRECATION")
     override fun flush() {
         spatial.flush()
         equalizer.flush()
+        effects.reset()
         transition.flush()
         loudness.flush()
     }
@@ -93,6 +115,7 @@ class DspChain(
         processCounter = 0L
         spatial.reset()
         equalizer.reset()
+        effects.reset()
         transition.reset()
         loudness.reset()
     }
@@ -101,3 +124,11 @@ class DspChain(
         private const val TAG = "DspChain"
     }
 }
+
+/** Whether any stage can lift the mix past full scale and needs the limiter. */
+internal fun dspNeedsLimiter(
+    equalizerShaping: Boolean,
+    spatialEnabled: Boolean,
+    transitionFiltering: Boolean,
+    echoEngaged: Boolean,
+): Boolean = equalizerShaping || spatialEnabled || transitionFiltering || echoEngaged

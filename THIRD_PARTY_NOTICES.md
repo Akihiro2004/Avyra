@@ -8,7 +8,7 @@ Avyra is built with open-source projects and a few adapted source files. This li
 
 Avyra is a fork of [BitChord](https://github.com/kushagrasinghx/BitChord) by Kushagra Singh, licensed under GPL-3.0. The majority of this repository originates there, including the Innertube client, the playback and download pipelines, the source and lyrics layers, and most of the interface.
 
-Avyra changes the package name, the visual identity and the library layout, and adds in-app updates, onboarding and its own Android Auto browse tree. Those modifications are Avyra's; everything they were built on is BitChord's, and this project remains under GPL-3.0 as a result. Avyra tracks BitChord releases feature by feature — see `docs/UPSTREAM_V1_7_1_INTEGRATION.md` for the most recent one.
+Avyra changes the package name, the visual identity and the library layout, and adds in-app updates, onboarding and its own Android Auto browse tree. Those modifications are Avyra's; everything they were built on is BitChord's, and this project remains under GPL-3.0 as a result. Avyra tracks BitChord releases feature by feature — see `docs/UPSTREAM_V1_8_1_INTEGRATION.md` for the most recent one.
 
 ### Orchard
 
@@ -36,6 +36,18 @@ The BotGuard PoToken helpers under `app/src/main/java/com/avyra/music/data/inner
 
 The project includes a patched NewPipeExtractor utility source and builds against [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), licensed under GPL-3.0.
 
+### DST decoder
+
+`app/src/main/cpp/dsd/dst` derives from Peter Ross's FFmpeg DST decoder through [DSD-Nexus](https://github.com/wichers/dsd-nexus) and is licensed under LGPL-2.1-or-later. It is built as its own shared library, `libavyra_dst.so`, so it can be rebuilt or replaced on its own. The licence text and the list of changes are in `app/src/main/cpp/dsd/dst/`.
+
+### FFmpeg decoder (librempeg)
+
+`app/src/main/jniLibs/*/libffmpegJNI.so` is Media3's FFmpeg audio decoder JNI (`native/ffmpeg/ffmpeg_jni.cc`, Apache-2.0) statically linked against libavcodec and libavutil from [librempeg](https://github.com/librempeg/librempeg), built with `--enable-gpl --enable-version3`, so the library is GPL-3.0. `native/ffmpeg/build.sh` rebuilds it from the pinned librempeg commit. The Java half under `app/src/main/java/androidx/media3/decoder/ffmpeg` is vendored from AndroidX Media3 (Apache-2.0).
+
+### Cupertino icons
+
+The Explore, Library and Search tab glyphs in `AvyraIcons` are outlines taken from Flutter's [cupertino_icons](https://github.com/flutter/packages/tree/main/third_party/packages/cupertino_icons) font, licensed under MIT.
+
 ## Models and major libraries
 
 - [Beat This!](https://github.com/CPJKU/beat_this), including the beat model used by Automix, is MIT licensed. Its license is in `LICENSES/Beat-This-MIT.txt`.
@@ -50,6 +62,7 @@ The project includes a patched NewPipeExtractor utility source and builds agains
 - [SMBJ](https://github.com/hierynomus/smbj), used for SMB network shares, uses Apache-2.0.
 - QuickJS-kt, used for module sources, uses Apache-2.0.
 - jsoup uses MIT.
+- The Google Cast SDK (`play-services-cast-framework`), used for Chromecast, is proprietary Google software under the Android SDK terms; `androidx.mediarouter` uses Apache-2.0.
 
 Transitive dependencies have their own licenses. If you redistribute an APK, review the resolved dependency graph for that exact release and include any notices required by those versions.
 

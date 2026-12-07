@@ -2,7 +2,110 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
-## Unreleased
+## 1.1.7
+
+Avyra Desktop (Windows) arrives, from the same releases as the phone.
+
+### Added
+
+- Avyra for Windows (`web/`), built on BitChord's desktop app and installed with `Avyra-Setup-<version>.exe`. It updates itself from GitHub releases after checking each installer's SHA-256.
+- Sound: equaliser, Sound Profiles, and the Clarity, Bass, Ambience, Surround and Dynamic Boost effects, with a live spectrum. The numbers match the phone.
+- Player shortcuts beside ⋯ in the player bar and the full-screen player. Set them in Settings → Playback.
+- Download all beside Play on playlists and albums: saves every song not yet downloaded, one after another, with a progress ring. Press it again to stop.
+- Downloads are kept per song, play offline, and appear under Library → Downloads. Each song's ⋯ menu has Remove download.
+- Song cache: songs you play are kept on disk, up to a limit you choose, so replays start at once and work offline. Settings → Storage shows the song cache and image cache, each with a Clear button.
+- Local Music: your own files from folders you choose, with tags and cover art, shown by song, album and artist, with search.
+- Settings → Updates: check for a new version, watch it download, and restart to install, all inside the app. It uses the same GitHub releases as the phone, and a toast offers Restart when an update is ready.
+- Page titles stay at the top and fade softly as you scroll. On albums, playlists and artists, a compact bar keeps the back button and shows the title once it scrolls away.
+
+### Fixed
+
+- Avyra Desktop opening to a black window, then showing "Failed to get 'music' path" on quitting, on PCs where Windows can't find the Music folder. It now keeps its files in Documents (or its own data folder) instead.
+
+### Changed
+
+- The accent colour is now Avyra's maroon, in place of blue. Wide buttons and chips have rounded ends in place of ovals.
+
+## 1.1.6
+
+### Added
+
+- Player shortcuts: choose up to two buttons to sit beside ⋯ in the player, from Like, Download, Add to playlist, Start radio, Share and Sleep timer. Set them in Settings → Player shortcuts. The default is Like alone, as before.
+
+## 1.1.5
+
+### Changed
+
+- Everything useful from BitChord 1.10.2, a security and reliability release: sign-in tokens and addon credentials are stored encrypted and left out of device backups, account switching recovers if the app is killed halfway, downloads survive the app being closed and stop cleanly when storage runs out, scrobbles are kept until Last.fm or ListenBrainz accepts them, Listen Together rejoins are verified, and in-app updates are checked against the release's checksum before installing.
+- Steadier playback around crossfades, Android Auto resume and USB DACs, and more honest bit-perfect status in the audio pipeline view.
+- "Hide lyrics" is now "Hide Lyrics Preview".
+- Top Picks and Find Your Mood cards open a page listing their songs instead of starting playback straight away.
+- The Switch account popup is gone. The avatar opens Settings, which starts with your profile card; tapping it opens an Accounts page to switch channels, add an account or sign out of one (with a confirmation).
+
+### Removed
+
+- PaxSenix lyrics sources, as upstream did. Musixmatch stays.
+
+## 1.1.4
+
+### Added
+
+- Avyra TV: a separate Android TV / Google TV app (ported from BitChord's TV interface), with on-screen play, pause and skip controls.
+- Sound: a 10-band equaliser with a live spectrum graph and draggable bands, one-tap Sound Profiles, and five effects: Clarity, Bass, Ambience, Surround strength and Dynamic Boost.
+
+### Changed
+
+- Server, addon, token and sign-in popups are now full pages; alerts, menus and Software Update animate in and out.
+
+## 1.1.3
+
+### Added
+
+- Everything useful from BitChord 1.9.2, on top of Avyra's own changes: bit-perfect output to USB DACs, music videos, podcasts and a radio page, queue multi-select with swipe and undo, Song Info, Top Picks, offline playlists and folders, "Open with" for audio files, a Quick Settings tile, a longer sleep timer with fade-out, Korean, and many lyrics, matching and download fixes.
+- Settings are now organised into category pages, keeping Avyra's About section and update check.
+
+### Changed
+
+- Liquid Glass is the default look on Android 12 and later. Settings > Appearance switches back to the classic design.
+- AutoMix uses BitChord's newer beat-detection model, still bundled with the app.
+
+## 1.1.2 - 2026-10-30
+
+### Changed
+
+- Refined the Avyra logo and launcher icons while preserving the original color palette.
+- Added matching solid-white, monochrome, and icon-with-title brand assets.
+
+## 1.1.1 - 2026-10-14
+
+### Added
+
+- Everything worth having from BitChord 1.8.1, on top of Avyra's own changes. The Wear OS app, the TV app and BitChord's alternate icons were left out.
+- Android Auto opens on the last song. Get in the car and the media card already shows the track you were on, with its artwork and position, paused and ready; one press of play carries on from the same second and the rest of the queue follows. Before, the queue was there but the car was told nothing was playing, so it showed an empty screen until something was picked by hand.
+- Chromecast. Cast to a Chromecast, a Google TV or a Google speaker from the audio output sheet; the phone keeps the queue and the controls.
+- Spotify. Sign in under Accounts to see your Spotify playlists and Liked Songs in Library, each row matched to YouTube Music as it plays, and import a whole Spotify playlist into YouTube Music with one tap (past Spotify's 100-track limit).
+- More of your own files play: ALAC, Dolby (AC-4, E-AC-3, AC-3), TrueHD and DTS through a built-in FFmpeg decoder, and DSD (DSF and DFF, including DST-compressed SACD rips). Local albums now keep their track order.
+- Downloads and Local Music are redesigned, with albums and artists grouped and a cover drawn for anything that has none.
+- A Cached songs folder (Settings → Storage) lists what the song cache is holding, and the cache can be set to unlimited.
+- Share lyrics: pick lines and share them as a card. lrc.red is a new lyrics source, and right-to-left lyrics align and sweep correctly.
+- Album and playlist pages have a new header with Play, Shuffle and Add to Library, and artist pages lead with the latest release. Every artist name in the player opens that artist.
+- Long-press a song, album or playlist for a lifted context menu.
+- Reorder songs in your own playlists, add a song to several playlists at once, and see each playlist's length.
+- Optional queue history ("Previously played") above the queue.
+- Replay has a This week view.
+- Search your addons directly, and addons can now limit downloads or ask for a lossless output before they are used.
+- Options to hide the status bar in the player and to skip loudness normalisation on the phone speaker.
+- Traditional Chinese.
+
+### Changed
+
+- Searches are anonymous by default, and only a search you actually submit is added to your YouTube Music history.
+- Songs an addon served are dropped from the cache once they are played past, so large lossless files no longer crowd out the YouTube and JioSaavn copies that start playback instantly.
+
+### Fixed
+
+- Matching finds the right recording more often for non-Latin titles, romanised Japanese and album-only version markers.
+- A short gap between songs with Automix, a Chromecast crash, the equalizer on some phones, Discord presence, and signing out leaving Spotify and Discord connected.
 
 ## 1.1.0 - 2026-09-30
 

@@ -18,7 +18,9 @@ Avyra is still a young project. Some integrations depend on third-party services
 ## What it can do
 
 - Search, browse, and play music through YouTube Music.
-- Play local songs and show downloaded music from the device library.
+- Play local songs and show downloaded music from the device library, including ALAC, Dolby and DSD files.
+- Cast to Chromecast and Google speakers, and pick up in Android Auto where you left off.
+- Browse your Spotify playlists and import them into YouTube Music.
 - Save supported streams with artwork, tags, and embedded lyrics.
 - Show line-synced and word-synced lyrics from several providers.
 - Keep a local listening history and build Replay statistics.

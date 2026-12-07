@@ -106,6 +106,7 @@ fun TranslationLanguageDialog(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .scrimMotion()
             .background(SCRIM_COLOR)
             .clickable(
                 indication = null,
@@ -116,6 +117,7 @@ fun TranslationLanguageDialog(
     ) {
         Column(
             modifier = Modifier
+                .alertMotion()
                 .width(ALERT_WIDTH)
                 .clip(shape)
                 .then(

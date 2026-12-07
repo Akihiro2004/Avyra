@@ -32,26 +32,30 @@ class FilterSlot(val kind: FilterKind, val frequencyHz: Float)
  */
 object EqLayout {
 
-    /** The seven centres the manual tab puts a slider under. */
-    val MANUAL_BANDS_HZ = floatArrayOf(60f, 150f, 400f, 1_000f, 2_500f, 6_000f, 14_000f)
+    /**
+     * The ten ISO octave centres the manual tab puts a slider under, 31 Hz to
+     * 16 kHz — the layout every hardware graphic EQ and desktop enhancer uses,
+     * so a curve someone has learned elsewhere transfers band for band.
+     */
+    val MANUAL_BANDS_HZ = floatArrayOf(31f, 62f, 125f, 250f, 500f, 1_000f, 2_000f, 4_000f, 8_000f, 16_000f)
 
     /**
-     * Wide enough to overlap its neighbours — the centres are about 1.3 octaves
-     * apart, so a Q near 1 means pushing every slider up lifts the whole band
+     * Wide enough to overlap its neighbours — the centres are an octave apart,
+     * so a Q a little over 1 means pushing every slider up lifts the whole band
      * evenly instead of leaving scallops between them.
      */
-    const val MANUAL_Q = 1.0f
+    const val MANUAL_Q = 1.2f
 
-    /** Slots 0..6: the manual tab. */
+    /** Slots 0..9: the manual tab. */
     const val MANUAL_FIRST = 0
-    const val MANUAL_COUNT = 7
+    const val MANUAL_COUNT = 10
 
-    /** Slots 7..9: the tone pad's tilt pair and its mid contour. */
-    const val TONE_LOW = 7
-    const val TONE_MID = 8
-    const val TONE_HIGH = 9
+    /** Slots 10..12: the tone pad's tilt pair and its mid contour. */
+    const val TONE_LOW = 10
+    const val TONE_MID = 11
+    const val TONE_HIGH = 12
 
-    const val SLOTS = 10
+    const val SLOTS = 13
 
     val slots: List<FilterSlot> = buildList {
         MANUAL_BANDS_HZ.forEachIndexed { index, hz ->
@@ -90,10 +94,16 @@ class EqCurve(
     val gainsDb: FloatArray,
     val qs: FloatArray,
     /**
-     * Make-up attenuation, always at or below zero. Boosting a band raises the
-     * peak of the signal with it, and 16-bit PCM has no headroom above full
-     * scale to put that in, so the whole curve is pulled down by however much
-     * its loudest point was pushed up.
+     * Make-up attenuation, always at or below zero: half of however far the
+     * curve's loudest point was pushed up.
+     *
+     * Half rather than all of it. Taking the whole boost back assumes the
+     * music has full-scale content sitting exactly on the boosted frequency,
+     * which almost nothing does, and the price of that assumption was every
+     * boost reading as "the track got quieter" — a +6 dB bass lift left the
+     * bass where it was and turned everything else down 6 dB. The overs the
+     * remaining half lets through are rare and brief, and [PeakLimiter] takes
+     * them instead.
      */
     val preampDb: Float,
 ) {
@@ -106,14 +116,17 @@ class EqCurve(
     }
 }
 
-/** The seven sliders, as a curve. Slots the tone pad owns stay flat. */
+/** The ten sliders, as a curve. Slots the tone pad owns stay flat. */
 fun manualCurve(bandsDb: List<Float>): EqCurve {
     val gains = FloatArray(EqLayout.SLOTS)
     val qs = FloatArray(EqLayout.SLOTS) { 0.707f }
     for (band in 0 until EqLayout.MANUAL_COUNT) {
         gains[EqLayout.MANUAL_FIRST + band] =
             bandsDb.getOrElse(band) { 0f }.coerceIn(-EqLayout.MANUAL_RANGE_DB, EqLayout.MANUAL_RANGE_DB)
-        qs[EqLayout.MANUAL_FIRST + band] = EqLayout.MANUAL_Q
+        // Shelves at Butterworth Q: any higher and the end bands overshoot
+        // their own setting below the corner.
+        qs[EqLayout.MANUAL_FIRST + band] =
+            if (EqLayout.slots[EqLayout.MANUAL_FIRST + band].kind == FilterKind.BELL) EqLayout.MANUAL_Q else 0.707f
     }
     return EqCurve.of(gains, qs)
 }
@@ -152,7 +165,7 @@ fun toneCurve(x: Int, y: Int, focused: Boolean): EqCurve {
 }
 
 /**
- * How far down the curve has to be pulled to stop it clipping.
+ * How far down the curve is pulled: [MAKEUP_FRACTION] of its peak boost.
  *
  * Taking the largest single band gain would under-read it: the bands overlap,
  * so two neighbours at +6 dB are worth more than +6 dB between them. This walks
@@ -170,7 +183,7 @@ private fun preampFor(gainsDb: FloatArray, qs: FloatArray): Float {
         }
         if (sum > peak) peak = sum
     }
-    return -peak
+    return -peak * MAKEUP_FRACTION
 }
 
 /** Log-spaced across the audible band: 20 Hz to 20 kHz. */
@@ -210,6 +223,9 @@ internal fun sectionGainDb(slot: FilterSlot, gainDb: Float, q: Float, hz: Float)
     }
     return (20.0 * log10(magnitude)).toFloat()
 }
+
+/** How much of a curve's peak boost [preampFor] takes back; [PeakLimiter] covers the rest. */
+private const val MAKEUP_FRACTION = 0.5f
 
 /** Enough to find the peak of a curve this smooth without wasting time on it. */
 private const val RESPONSE_POINTS = 96

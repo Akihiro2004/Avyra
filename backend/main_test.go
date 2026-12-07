@@ -18,6 +18,8 @@ import (
 )
 
 func setupTestServer() *httptest.Server {
+	// Each test server starts with its own party-creation allowance.
+	createLimiter = newIPRateLimiter(time.Minute, config.CreateRatePerMinute, config.RateLimitMaxEntries)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", handleRoot)
 	mux.HandleFunc("GET /healthz", handleHealthz)
@@ -238,6 +240,80 @@ func TestCreateRateLimiter(t *testing.T) {
 	}
 }
 
+func TestRateLimiterFreesExpiredEntriesWhenFull(t *testing.T) {
+	limiter := newIPRateLimiter(time.Minute, 5, 1)
+	if !limiter.Allow("203.0.113.20") {
+		t.Fatal("expected the first IP to fit")
+	}
+	if limiter.Allow("203.0.113.21") {
+		t.Fatal("expected a second IP to be refused while the table is full")
+	}
+	// Age the only entry past the window; a full table must sweep it to make room.
+	entry := limiter.entries["203.0.113.20"]
+	entry.started = entry.started.Add(-2 * time.Minute)
+	limiter.entries["203.0.113.20"] = entry
+	if !limiter.Allow("203.0.113.21") {
+		t.Fatal("expected the expired entry to be swept for the new IP")
+	}
+}
+
+func TestRequestOrigin(t *testing.T) {
+	r := httptest.NewRequest("GET", "http://example.com/invite/ABC123", nil)
+	r.Header.Set("X-Forwarded-Proto", "https")
+
+	// Without JAM_TRUST_PROXY the forwarded proto is ignored.
+	if got := requestOrigin(r); got != "http://example.com" {
+		t.Errorf("Expected http://example.com, got %s", got)
+	}
+
+	config.TrustProxy = true
+	t.Cleanup(func() { config.TrustProxy = false })
+	if got := requestOrigin(r); got != "https://example.com" {
+		t.Errorf("Expected https://example.com, got %s", got)
+	}
+
+	// An explicit public origin wins over request headers.
+	config.PublicOrigin = "https://party.example.com"
+	t.Cleanup(func() { config.PublicOrigin = "" })
+	if got := requestOrigin(r); got != "https://party.example.com" {
+		t.Errorf("Expected https://party.example.com, got %s", got)
+	}
+
+	// When unset it falls back to inference.
+	config.PublicOrigin = ""
+	if got := requestOrigin(r); got != "https://example.com" {
+		t.Errorf("Expected fallback to https://example.com, got %s", got)
+	}
+}
+
+func TestInviteDeepLinkUsesPublicOrigin(t *testing.T) {
+	ts := setupTestServer()
+	defer ts.Close()
+
+	p, err := store.Create()
+	if err != nil {
+		t.Fatalf("Party creation failed: %v", err)
+	}
+
+	config.PublicOrigin = "https://party.example.com"
+	t.Cleanup(func() { config.PublicOrigin = "" })
+
+	res, err := http.Get(ts.URL + "/invite/" + p.Code)
+	if err != nil {
+		t.Fatalf("GET /invite/%s failed: %v", p.Code, err)
+	}
+	buf := new(bytes.Buffer)
+	_, _ = buf.ReadFrom(res.Body)
+	content := buf.String()
+
+	if !strings.Contains(content, "server=https%3A%2F%2Fparty.example.com") {
+		t.Errorf("Expected deep link to carry the public origin, got: %s", content)
+	}
+	if strings.Contains(content, "server=http%3A") {
+		t.Errorf("Expected no http server URL in deep link, got: %s", content)
+	}
+}
+
 func TestInviteLanding(t *testing.T) {
 	ts := setupTestServer()
 	defer ts.Close()
@@ -314,5 +390,43 @@ func TestAssetLinks(t *testing.T) {
 	if len(statements) != 1 || statements[0].Target.PackageName != "com.avyra.music" ||
 		statements[0].Target.Fingerprints[0] != "AA:BB" {
 		t.Fatalf("unexpected assetlinks: %+v", statements)
+	}
+}
+
+// A browser offers the token as a subprotocol (it cannot set Authorization on
+// a WebSocket). The server answers with the protocol name alone, never the token.
+func TestWebSocketTokenAsSubprotocol(t *testing.T) {
+	ts := setupTestServer()
+	defer ts.Close()
+
+	b, _ := json.Marshal(map[string]string{"userId": "u1", "deviceId": "d1", "displayName": "Host"})
+	res, _ := http.Post(ts.URL+"/api/parties", "application/json", bytes.NewReader(b))
+	var created map[string]interface{}
+	_ = json.NewDecoder(res.Body).Decode(&created)
+	code := created["code"].(string)
+	token := created["token"].(string)
+
+	u, _ := url.Parse(ts.URL)
+	u.Scheme = "ws"
+	u.Path = fmt.Sprintf("/ws/parties/%s", code)
+
+	dialer := websocket.Dialer{Subprotocols: []string{socketProtocol, socketTokenPrefix + token}}
+	ws, resp, err := dialer.Dial(u.String(), nil)
+	if err != nil {
+		t.Fatalf("WebSocket with a subprotocol token failed: %v", err)
+	}
+	defer ws.Close()
+	if got := resp.Header.Get("Sec-WebSocket-Protocol"); got != socketProtocol {
+		t.Fatalf("expected the server to answer %q, got %q", socketProtocol, got)
+	}
+	var welcome map[string]interface{}
+	_ = ws.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if err := ws.ReadJSON(&welcome); err != nil || welcome["type"] != protocol.FrameWelcome {
+		t.Fatalf("expected a welcome frame, got %v (%v)", welcome["type"], err)
+	}
+
+	bad := websocket.Dialer{Subprotocols: []string{socketProtocol, socketTokenPrefix + "nottherighttoken"}}
+	if _, resp, err := bad.Dial(u.String(), nil); err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for a wrong subprotocol token, got %v", err)
 	}
 }

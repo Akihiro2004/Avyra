@@ -1,0 +1,19 @@
+{
+  "name": "avyra-web",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.11.2",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @avyra/app dev",
+    "dev:ext": "pnpm --filter @avyra/extension dev",
+    "dev:ext:firefox": "pnpm --filter @avyra/extension dev:firefox",
+    "build": "pnpm -r build",
+    "build:site": "pnpm --filter @avyra/extension package && pnpm --filter @avyra/app build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "fixtures": "node scripts/capture-fixtures.mjs"
+  }
+}

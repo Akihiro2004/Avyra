@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,13 +23,19 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
+import com.avyra.music.data.model.ArtistRef
 import com.avyra.music.data.model.NOTIFICATION_ART_PX
 import com.avyra.music.data.model.PlaybackSourceType
+import com.avyra.music.data.model.QueueEntryIdentity
 import com.avyra.music.data.model.QueueTier
 import com.avyra.music.data.model.Song
 import com.avyra.music.data.model.artworkAt
+import com.avyra.music.data.model.youTubeThumbnailFallback
+import com.avyra.music.data.sources.SourceKind
 import com.avyra.music.data.sources.SourceRegistry
+import com.avyra.music.data.sources.SourceResolver
 import com.avyra.music.data.sources.TrackMatcher
 import com.avyra.music.download.Downloads
 import com.avyra.music.ui.rememberIsForeground
@@ -38,6 +45,29 @@ import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+
+private val queueSnapshotRefreshRevision = mutableLongStateOf(0L)
+private val queueTierOverrides = mutableStateMapOf<Pair<String, String>, QueueTier>()
+
+private class QueueSnapshotRefreshListener : MediaController.Listener {
+    var lastQueueRefreshRevision = Long.MIN_VALUE
+    var ready = false
+
+    override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+        if (!ready) return
+        val revision = extras.getLong(EXTRA_QUEUE_REFRESH_REVISION, Long.MIN_VALUE)
+        val entryId = extras.getString(EXTRA_QUEUE_REFRESH_ENTRY_ID)
+        val mediaId = extras.getString(EXTRA_QUEUE_REFRESH_MEDIA_ID)
+        val tier = extras.getString(EXTRA_QUEUE_REFRESH_TIER)
+            ?.let { runCatching { QueueTier.valueOf(it) }.getOrNull() }
+        if (revision <= lastQueueRefreshRevision || entryId == null ||
+            mediaId == null || tier == null
+        ) return
+        lastQueueRefreshRevision = revision
+        queueTierOverrides[mediaId to entryId] = tier
+        queueSnapshotRefreshRevision.longValue++
+    }
+}
 
 /** Snapshot of playback state, driven by the MediaController. */
 data class PlayerState(
@@ -77,12 +107,23 @@ data class PlayerState(
 fun rememberMediaController(): MediaController? {
     val context = LocalContext.current
     var controller by remember { mutableStateOf<MediaController?>(null) }
+    val listener = remember(context) { QueueSnapshotRefreshListener() }
 
     DisposableEffect(context) {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(listener)
+            .buildAsync()
         future.addListener(
-            { controller = runCatching { future.get() }.getOrNull() },
+            {
+                val connected = runCatching { future.get() }.getOrNull()
+                if (connected != null) {
+                    listener.lastQueueRefreshRevision = connected.sessionExtras
+                        .getLong(EXTRA_QUEUE_REFRESH_REVISION, Long.MIN_VALUE)
+                    listener.ready = true
+                }
+                controller = connected
+            },
             ContextCompat.getMainExecutor(context),
         )
         onDispose {
@@ -110,6 +151,36 @@ fun MediaController.toggleShuffle() {
         SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY),
         Bundle.EMPTY,
     )
+}
+
+/** Starts an album/playlist through the service-owned bounded context window. */
+suspend fun MediaController.playBoundedContext(
+    songs: List<Song>,
+    startIndex: Int,
+    source: QueueSource,
+    continuationToken: String?,
+    shuffle: Boolean = QueueShuffle.enabled.value,
+) {
+    val token = BoundedContextRequests.put(
+        BoundedContextRequests.Request(
+            songs = songs,
+            startIndex = startIndex,
+            source = source,
+            continuationToken = continuationToken,
+            shuffle = shuffle,
+        ),
+    )
+    try {
+        sendCustomCommand(
+            SessionCommand(ACTION_START_BOUNDED_CONTEXT, Bundle.EMPTY),
+            // Keep the existing key until the service-side command rename. The
+            // value is now a process-local request token, never a Song list.
+            bundleOf(EXTRA_BOUNDED_CONTEXT_SONGS to token),
+        ).await()
+    } catch (error: Throwable) {
+        BoundedContextRequests.discard(token)
+        throw error
+    }
 }
 
 /** Clears the previous queue's service and restart state before starting radio. */
@@ -159,6 +230,31 @@ fun MediaController.swapToVersion(targetSong: Song, resumeAfterSwap: Boolean = f
     )
 }
 
+/**
+ * The credited artists, read back out of the two parallel lists they travel in.
+ *
+ * A `Song` is a data class and a `MediaItem`'s extras are a `Bundle`, which
+ * holds scalars and collections of them — so the credits cross as their names
+ * and their ids side by side rather than as the list itself. A blank id is a
+ * name YouTube stated without a channel behind it, which is kept so the credit
+ * still reads; it simply has no page to open.
+ *
+ * Shorter of the two lists wins, and they are written together, so a bundle
+ * that has been through something which dropped one of them yields what is left
+ * rather than a list of names with no ids or ids with no names.
+ */
+private fun Bundle.artistsFromBundle(): List<ArtistRef> {
+    val names = getStringArrayList(ARTISTS_NAMES).orEmpty()
+    val ids = getStringArrayList(ARTISTS_IDS).orEmpty()
+    if (names.isEmpty() || ids.isEmpty()) return emptyList()
+    return names.indices.map { index ->
+        ArtistRef(name = names[index], browseId = ids.getOrNull(index)?.ifBlank { null })
+    }
+}
+
+private const val ARTISTS_NAMES = "artistNames"
+private const val ARTISTS_IDS = "artistIds"
+
 fun Song.toSongBundle(): Bundle = bundleOf(
     "videoId" to videoId,
     "title" to title,
@@ -181,31 +277,45 @@ fun Song.toSongBundle(): Bundle = bundleOf(
     "playbackSourceType" to playbackSourceType?.name,
     "playbackSourceId" to playbackSourceId,
     "isExplicit" to (isExplicit ?: false),
-)
+    "queueTier" to queueTier.name,
+    "queueEntryId" to queueEntryId,
+    // `bundleOf` has no overload for a list of strings, so the two halves of
+    // the credits go in afterwards.
+).apply {
+    putStringArrayList(ARTISTS_NAMES, ArrayList(artists.map { it.name }))
+    putStringArrayList(ARTISTS_IDS, ArrayList(artists.map { it.browseId.orEmpty() }))
+}
 
-fun songFromBundle(b: Bundle): Song = Song(
-    videoId = b.getString("videoId").orEmpty(),
-    title = b.getString("title").orEmpty(),
-    artist = b.getString("artist").orEmpty(),
-    thumbnailUrl = b.getString("thumbnailUrl"),
-    durationText = b.getString("durationText"),
-    artistId = b.getString("artistId"),
-    albumId = b.getString("albumId"),
-    albumName = b.getString("albumName"),
-    isVideo = b.getBoolean("isVideo"),
-    isVideoOrigin = b.getBoolean("isVideoOrigin"),
-    setVideoId = b.getString("setVideoId"),
-    fromAutoplay = b.getBoolean("fromAutoplay"),
-    radioName = b.getString("radioName"),
-    localUri = b.getString("localUri"),
-    downloadFormat = b.getString("downloadFormat"),
-    localPath = b.getString("localPath"),
-    sourceQuality = b.getString("sourceQuality"),
-    playbackSource = b.getString("playbackSource"),
-    playbackSourceType = b.getString("playbackSourceType")?.let { runCatching { com.avyra.music.data.model.PlaybackSourceType.valueOf(it) }.getOrNull() },
-    playbackSourceId = b.getString("playbackSourceId"),
-    isExplicit = if (b.containsKey("isExplicit")) b.getBoolean("isExplicit") else null,
-)
+fun songFromBundle(b: Bundle): Song {
+    val queueTier = b.getString("queueTier")?.let {
+        runCatching { QueueTier.valueOf(it) }.getOrNull()
+    } ?: if (b.getBoolean("fromAutoplay")) QueueTier.AUTOPLAY else QueueTier.CONTEXT
+    return Song(
+        videoId = b.getString("videoId").orEmpty(),
+        title = b.getString("title").orEmpty(),
+        artist = b.getString("artist").orEmpty(),
+        thumbnailUrl = b.getString("thumbnailUrl"),
+        durationText = b.getString("durationText"),
+        artistId = b.getString("artistId"),
+        artists = b.artistsFromBundle(),
+        albumId = b.getString("albumId"),
+        albumName = b.getString("albumName"),
+        isVideo = b.getBoolean("isVideo"),
+        isVideoOrigin = b.getBoolean("isVideoOrigin"),
+        setVideoId = b.getString("setVideoId"),
+        radioName = b.getString("radioName"),
+        localUri = b.getString("localUri"),
+        downloadFormat = b.getString("downloadFormat"),
+        localPath = b.getString("localPath"),
+        sourceQuality = b.getString("sourceQuality"),
+        playbackSource = b.getString("playbackSource"),
+        playbackSourceType = b.getString("playbackSourceType")?.let { runCatching { com.avyra.music.data.model.PlaybackSourceType.valueOf(it) }.getOrNull() },
+        playbackSourceId = b.getString("playbackSourceId"),
+        isExplicit = if (b.containsKey("isExplicit")) b.getBoolean("isExplicit") else null,
+        queueTier = queueTier,
+        queueEntryId = b.getString("queueEntryId"),
+    )
+}
 
 /** Flushes the current radio queue to disk before reporting that it started. */
 suspend fun MediaController.commitRadioQueue() {
@@ -230,13 +340,90 @@ fun MediaController.setQueueDragActive(active: Boolean) {
     )
 }
 
+/** A queue-screen swipe moves this occurrence rather than adding a second copy. */
+suspend fun MediaController.moveQueueEntryToUser(index: Int, song: Song): Boolean =
+    try {
+        sendCustomCommand(
+            SessionCommand(ACTION_QUEUE_MOVE_TO_USER, Bundle.EMPTY),
+            bundleOf(
+                EXTRA_QUEUE_MOVE_INDEX to index,
+                EXTRA_QUEUE_MOVE_ENTRY to song.queueEntryId,
+                EXTRA_QUEUE_MOVE_MEDIA to song.videoId,
+            ),
+        ).await().resultCode == SessionResult.RESULT_SUCCESS
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+/**
+ * A queue-screen tap on a history row: played again at the playhead, keeping
+ * later history as history. False when the service left the queue as it was
+ * (a party, a bounded context, a row that moved): seek to it instead.
+ */
+suspend fun MediaController.replayFromHistory(index: Int, song: Song): Boolean =
+    try {
+        sendCustomCommand(
+            SessionCommand(ACTION_QUEUE_REPLAY_HISTORY, Bundle.EMPTY),
+            bundleOf(
+                EXTRA_QUEUE_MOVE_INDEX to index,
+                EXTRA_QUEUE_MOVE_ENTRY to song.queueEntryId,
+                EXTRA_QUEUE_MOVE_MEDIA to song.videoId,
+            ),
+        ).await().resultCode == SessionResult.RESULT_SUCCESS
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+/** Only queue-screen removals enter the service's transient Undo history. */
+suspend fun MediaController.removeQueueItemWithUndo(index: Int, song: Song): Boolean =
+    acknowledgedQueueEdit(
+        ACTION_QUEUE_REMOVE_WITH_UNDO,
+        bundleOf(
+            EXTRA_QUEUE_MOVE_INDEX to index,
+            EXTRA_QUEUE_MOVE_ENTRY to song.queueEntryId,
+            EXTRA_QUEUE_MOVE_MEDIA to song.videoId,
+        ),
+    )
+
+suspend fun MediaController.removeQueueEntriesWithUndo(entries: List<QueueEntryIdentity>): Boolean {
+    if (entries.isEmpty()) return false
+    val args = Bundle().apply {
+        putStringArrayList(EXTRA_QUEUE_BULK_MEDIA_IDS, ArrayList(entries.map { it.mediaId }))
+        putStringArrayList(EXTRA_QUEUE_BULK_ENTRY_IDS, ArrayList(entries.map { it.queueEntryId.orEmpty() }))
+        putBooleanArray(EXTRA_QUEUE_BULK_ENTRY_ID_PRESENT, entries.map { it.queueEntryId != null }.toBooleanArray())
+        putIntArray(EXTRA_QUEUE_BULK_OCCURRENCES, entries.map { it.occurrence }.toIntArray())
+    }
+    return acknowledgedQueueEdit(ACTION_QUEUE_REMOVE_ENTRIES_WITH_UNDO, args)
+}
+
+suspend fun MediaController.clearUserQueueWithUndo(): Boolean =
+    acknowledgedQueueEdit(ACTION_QUEUE_CLEAR_WITH_UNDO, Bundle.EMPTY)
+
+suspend fun MediaController.undoQueueEdit(token: String): Boolean =
+    acknowledgedQueueEdit(ACTION_QUEUE_UNDO, bundleOf(EXTRA_QUEUE_UNDO_TOKEN to token))
+
+private suspend fun MediaController.acknowledgedQueueEdit(action: String, args: Bundle): Boolean =
+    try {
+        sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args).await().resultCode ==
+            SessionResult.RESULT_SUCCESS
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
 /** Mirrors the controller into Compose state, polling position while playing. */
 @Composable
 fun rememberPlayerState(controller: MediaController?): PlayerState {
     val position = remember { PlaybackPosition() }
     var state by remember { mutableStateOf(PlayerState(position = position)) }
+    val queueRefreshRevision = queueSnapshotRefreshRevision.longValue
 
-    DisposableEffect(controller) {
+    DisposableEffect(controller, queueRefreshRevision) {
         val player = controller ?: return@DisposableEffect onDispose {}
 
         // A MediaController reads each item across the session boundary. Keep
@@ -256,6 +443,7 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
         // thousand songs out of the session for every track it loaded, on the
         // main thread, for as long as the queue kept playing.
         var queueChanged = false
+        var authoritativeQueueChange = false
 
         fun sync(
             error: String? = null,
@@ -266,6 +454,10 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
             if (rebuildQueue) {
                 queueSnapshot = (0 until player.mediaItemCount)
                     .map { player.getMediaItemAt(it).toSong() }
+                    .map { song ->
+                        val override = song.queueEntryId?.let { queueTierOverrides[song.videoId to it] }
+                        if (override == null) song else song.copy(queueTier = override)
+                    }
             } else if (refreshCurrentQueueItem && item != null) {
                 val index = player.currentMediaItemIndex
                 if (index in queueSnapshot.indices) {
@@ -274,10 +466,11 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
             }
             // Synced here too, so seeking while paused or buffering still moves
             // the scrubber (the poll loop only runs on play).
-            position.positionMs = player.currentPosition.coerceAtLeast(0L)
+            val playing = player.isPlaying
+            position.report(player.currentPosition.coerceAtLeast(0L), isPlaying = playing)
             state = state.copy(
                 song = item?.toSong(),
-                isPlaying = player.isPlaying,
+                isPlaying = playing,
                 durationMs = player.duration.coerceAtLeast(0L),
                 error = error,
                 isLoading = player.playbackState == Player.STATE_BUFFERING,
@@ -300,13 +493,50 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
                     timeline.windowCount != queueSnapshot.size
                 ) {
                     queueChanged = true
+                    authoritativeQueueChange = true
+                } else if (timeline.windowCount > 0 && queueSnapshot.isNotEmpty()) {
+                    val window = Timeline.Window()
+                    for (i in 0 until timeline.windowCount) {
+                        timeline.getWindow(i, window)
+                        val item = window.mediaItem
+                        val entryId = item.mediaMetadata.extras?.getString(EXTRA_QUEUE_ENTRY_ID)
+                            ?: mediaItemEntryIds[item]
+                        if (item.mediaId != queueSnapshot[i].videoId ||
+                            (entryId != null && entryId != queueSnapshot[i].queueEntryId) ||
+                            item.queueTier != queueSnapshot[i].queueTier
+                        ) {
+                            queueChanged = true
+                            break
+                        }
+                    }
                 }
             }
-            override fun onEvents(p: Player, events: Player.Events) = sync(
-                error = state.error,
-                rebuildQueue = queueChanged.also { queueChanged = false },
-                refreshCurrentQueueItem = events.contains(Player.EVENT_MEDIA_METADATA_CHANGED),
-            )
+            // Every jump the player makes — a seek, a skip, a repeat starting
+            // over, a stretch of silence skipped — is announced here, ahead of
+            // the `onEvents` that reports where it landed. It is the only thing
+            // the lyrics accept as a reason to go backwards; see PlaybackPosition.
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                // Except a loop mix re-anchoring the playhead through its tempo
+                // ramp: reported moving forward, and only a reading to correct
+                // towards, not a jump. Its loop wraps go backwards and count.
+                val reanchor = reason == Player.DISCONTINUITY_REASON_INTERNAL &&
+                    newPosition.positionMs > oldPosition.positionMs
+                if (!reanchor) position.seeks++
+            }
+            override fun onEvents(p: Player, events: Player.Events) {
+                if (authoritativeQueueChange) queueTierOverrides.clear()
+                authoritativeQueueChange = false
+                val rebuildQueue = queueChanged.also { queueChanged = false }
+                sync(
+                    error = state.error,
+                    rebuildQueue = rebuildQueue,
+                    refreshCurrentQueueItem = events.contains(Player.EVENT_MEDIA_METADATA_CHANGED),
+                )
+            }
             override fun onPlayerErrorChanged(error: androidx.media3.common.PlaybackException?) {
                 sync(error?.let { "Playback failed: ${it.errorCodeName}" })
             }
@@ -325,7 +555,7 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
     val foreground = rememberIsForeground()
     LaunchedEffect(controller, state.isPlaying, foreground) {
         while (controller != null && state.isPlaying && foreground) {
-            position.positionMs = controller.currentPosition.coerceAtLeast(0L)
+            position.report(controller.currentPosition.coerceAtLeast(0L), isPlaying = controller.isPlaying)
             val duration = controller.duration.coerceAtLeast(0L)
             if (duration != state.durationMs) state = state.copy(durationMs = duration)
             delay(500)
@@ -348,6 +578,7 @@ fun MediaItem.toSong() = Song(
     thumbnailUrl = mediaMetadata.artworkUri?.toString(),
     durationText = mediaMetadata.extras?.getString(EXTRA_DURATION),
     artistId = mediaMetadata.extras?.getString(EXTRA_ARTIST_ID),
+    artists = mediaMetadata.extras?.artistsFromBundle() ?: emptyList(),
     albumId = mediaMetadata.extras?.getString(EXTRA_ALBUM_ID),
     albumName = mediaMetadata.albumTitle?.toString(),
     isExplicit = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_EXPLICIT) }
@@ -356,6 +587,8 @@ fun MediaItem.toSong() = Song(
     isVideoOrigin = mediaMetadata.extras?.getBoolean(EXTRA_VIDEO_ORIGIN) == true ||
         mediaMetadata.extras?.getBoolean(EXTRA_IS_VIDEO) == true,
     setVideoId = mediaMetadata.extras?.getString(EXTRA_SET_VIDEO_ID),
+    sourceQuality = mediaMetadata.extras?.getString(EXTRA_SOURCE_QUALITY),
+    sourceHiRes = mediaMetadata.extras?.getBoolean(EXTRA_SOURCE_HI_RES) == true,
     queueTier = this.queueTier,
     queueEntryId = this.queueEntryId,
     radioName = mediaMetadata.extras?.getString(EXTRA_RADIO_NAME),
@@ -367,6 +600,10 @@ fun MediaItem.toSong() = Song(
     localPath = mediaMetadata.extras?.getString(EXTRA_LOCAL_PATH),
 )
 
+internal val mediaItemTiers = java.util.Collections.synchronizedMap(java.util.WeakHashMap<MediaItem, QueueTier>())
+internal val mediaItemEntryIds = java.util.Collections.synchronizedMap(java.util.WeakHashMap<MediaItem, String>())
+internal val mediaItemCanonicalIndices = java.util.Collections.synchronizedMap(java.util.WeakHashMap<MediaItem, Int>())
+
 /** @see Song.fromAutoplay */
 val MediaItem.fromAutoplay: Boolean
     get() = queueTier == QueueTier.AUTOPLAY
@@ -374,25 +611,42 @@ val MediaItem.fromAutoplay: Boolean
 /** @see Song.queueTier */
 val MediaItem.queueTier: QueueTier
     get() {
-        return when (mediaMetadata.extras?.getString(EXTRA_QUEUE_TIER)) {
+        val tierFromExtras = when (mediaMetadata.extras?.getString(EXTRA_QUEUE_TIER)) {
             "USER_QUEUE" -> QueueTier.USER_QUEUE
             "CONTEXT" -> QueueTier.CONTEXT
             "AUTOPLAY" -> QueueTier.AUTOPLAY
             else -> if (mediaMetadata.extras?.getBoolean(EXTRA_FROM_AUTOPLAY) == true) {
                 QueueTier.AUTOPLAY
             } else {
-                QueueTier.CONTEXT
+                null
             }
         }
+        return tierFromExtras ?: mediaItemTiers[this] ?: QueueTier.CONTEXT
     }
 
 /** @see Song.queueEntryId */
 val MediaItem.queueEntryId: String?
-    get() = mediaMetadata.extras?.getString(EXTRA_QUEUE_ENTRY_ID)
+    get() = mediaMetadata.extras?.getString(EXTRA_QUEUE_ENTRY_ID) ?: mediaItemEntryIds[this]
 
 /** Public metadata keys for queue categorization and immutable queue entry identity. */
 const val EXTRA_QUEUE_TIER = "avyra.queueTier"
 const val EXTRA_QUEUE_ENTRY_ID = "avyra.queueEntryId"
+const val EXTRA_CANONICAL_INDEX = "avyra.canonicalIndex"
+const val EXTRA_QUEUE_REFRESH_REVISION = "avyra.queueRefresh.revision"
+const val EXTRA_QUEUE_REFRESH_ENTRY_ID = "avyra.queueRefresh.entryId"
+const val EXTRA_QUEUE_REFRESH_MEDIA_ID = "avyra.queueRefresh.mediaId"
+const val EXTRA_QUEUE_REFRESH_TIER = "avyra.queueRefresh.tier"
+
+/** Provenance index within the canonical collection (0-based). */
+val MediaItem.canonicalIndex: Int?
+    get() {
+        val extras = mediaMetadata.extras
+        if (extras != null && extras.containsKey(EXTRA_CANONICAL_INDEX)) {
+            val idx = extras.getInt(EXTRA_CANONICAL_INDEX, -1)
+            if (idx >= 0) return idx
+        }
+        return mediaItemCanonicalIndices[this]
+    }
 
 /**
  * Marks a queue entry as AutoPlay's rather than the user's. Carried on the
@@ -441,6 +695,14 @@ internal const val EXTRA_LOCAL_PATH = "avyra.localPath"
  */
 private const val EXTRA_DURATION = "avyra.durationText"
 private const val EXTRA_EXPLICIT = "avyra.explicit"
+
+/**
+ * @see Song.sourceQuality — carried so an addon row rebuilt from the queue
+ * (a restore, a reorder) keeps the `&mix=` its first item had; see
+ * [SourceResolver.MIX_PARAM].
+ */
+private const val EXTRA_SOURCE_QUALITY = "avyra.sourceQuality"
+private const val EXTRA_SOURCE_HI_RES = "avyra.sourceHiRes"
 private const val EXTRA_IS_VIDEO = "avyra.isVideo"
 private const val EXTRA_VIDEO_ORIGIN = "avyra.isVideoOrigin"
 
@@ -473,6 +735,10 @@ fun MediaController.autoplaySectionStart(): Int = autoplaySectionStart(
 private val DIRECT_FILE_URI_EXTENSIONS = setOf(
     "m4a", "m4b", "m4p", "mp4", "aac", "3ga", "3gp", "3gpp",
     "alac", "amr", "awb", "wma", "aif", "aiff", "ac3", "dts",
+    // DSF keeps its tags at the end, so the extractor reads the tail first and
+    // seeks back to the audio; DFF walks every chunk to the end before it
+    // starts, and seeks back the same way.
+    "dsf", "dff",
 )
 
 private fun resolvePlaybackUri(uriString: String, localPath: String?): String {
@@ -502,6 +768,16 @@ private fun Song.matchQuery(): String = buildString {
     // track keeps [isVideoOrigin] for AutoMix, but is intentionally audio here
     // so the normal source-quality upgrade path can improve it.
     if (isVideo) append("&m=1")
+}
+
+/**
+ * `&mix=` on every addon row, naming the mix its search answer said it is, so
+ * its play asks for that row and nothing else — see [SourceResolver.MIX_PARAM].
+ * Empty for every other source.
+ */
+private fun Song.pickedMixQuery(configId: String): String {
+    if (SourceRegistry.config(configId)?.kind != SourceKind.ADDON) return ""
+    return "&${SourceResolver.MIX_PARAM}=${SourceResolver.mixOf(sourceQuality)}"
 }
 
 fun Song.toMediaItem(): MediaItem {
@@ -541,7 +817,7 @@ fun Song.toMediaItem(): MediaItem {
         // current item, so reaching back for the session's metadata isn't an
         // option either.
         sourceTrack != null -> SourceRegistry.trackUri(sourceTrack.first, sourceTrack.second)
-            .let { "$it${matchQuery()}" }
+            .let { "$it${matchQuery()}${pickedMixQuery(sourceTrack.first)}" }
         // A track the listener reverted by hand stays reverted — see
         // [OriginalVersion]. Applied here rather than at the one menu that
         // reverts, because "stays" has to mean the next queue entry built for
@@ -576,7 +852,12 @@ fun Song.toMediaItem(): MediaItem {
             // Sized here rather than left as stored: this is what the lock
             // screen, the notification and Android Auto draw, all of them
             // large, and none of them go back for a better copy later.
-            .setArtworkUri(artworkAt(NOTIFICATION_ART_PX)?.toUri())
+            //
+            // Media3 loads this itself, with no way to try a second URL, so a
+            // YouTube cover goes at the size every video has: a larger one is a
+            // 404 for an old upload, and a blank lock screen. It is also read
+            // back as the queue row's thumbnail, which wants no 1280px copy.
+            .setArtworkUri(artworkAt(NOTIFICATION_ART_PX)?.let { youTubeThumbnailFallback(it) ?: it }?.toUri())
             // System media surfaces (One UI's Now Bar, Android Auto, Assistant)
             // classify a session by its media type; untyped sessions get treated
             // as generic audio and lose the music-specific card.
@@ -603,6 +884,7 @@ fun Song.toMediaItem(): MediaItem {
                     offlineUri != null || durationText != null ||
                     artistId != null || albumId != null || setVideoId != null ||
                     isExplicit != null || isVideo || isVideoOrigin || radioName != null ||
+                    sourceQuality != null ||
                     playbackSource != null || playbackSourceType != null || playbackSourceId != null
                 ) {
                     setExtras(
@@ -623,6 +905,8 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_EXPLICIT to isExplicit,
                             EXTRA_IS_VIDEO to isVideo,
                             EXTRA_VIDEO_ORIGIN to isVideoOrigin,
+                            EXTRA_SOURCE_QUALITY to sourceQuality,
+                            EXTRA_SOURCE_HI_RES to sourceHiRes,
                         ),
                     )
                 }
@@ -630,6 +914,10 @@ fun Song.toMediaItem(): MediaItem {
             .build(),
     )
     .build()
+    .also { item ->
+        queueEntryId?.let { mediaItemEntryIds[item] = it }
+        mediaItemTiers[item] = queueTier
+    }
 }
 
 /**
@@ -720,17 +1008,40 @@ fun mediaIdIn(uri: Uri): String? = if (uri.authority == "source") {
  */
 suspend fun MediaController.playSongs(songs: List<Song>, startIndex: Int) {
     if (songs.isEmpty()) return
+    sendCustomCommand(
+        SessionCommand(ACTION_CLEAR_BOUNDED_CONTEXT, Bundle.EMPTY),
+        Bundle.EMPTY,
+    ).await()
     // A queue started while shuffle is on goes in shuffled rather than being
     // played out of order — see [QueueShuffle]. The track the user picked still
     // leads, so it ends up at the top instead of at [startIndex].
     val shuffled = QueueShuffle.enabled.value
     val items = withContext(Dispatchers.Default) {
-        val queue = if (shuffled) {
-            QueueShuffle.startingOrder(songs, startIndex.coerceIn(songs.indices))
-        } else {
-            songs
+        val songsWithIds = songs.map { song ->
+            if (song.queueEntryId == null) song.copy(queueEntryId = java.util.UUID.randomUUID().toString()) else song
         }
-        queue.map { it.toMediaItem() }
+        val contextEntries = songsWithIds.filter { it.queueTier == QueueTier.CONTEXT }
+        val canonicalIndexMap = contextEntries.mapIndexed { idx, s -> s.queueEntryId!! to idx }.toMap()
+
+        val queue = if (shuffled) {
+            QueueShuffle.startingOrder(songsWithIds, startIndex.coerceIn(songsWithIds.indices))
+        } else {
+            songsWithIds
+        }
+        val mediaItems = queue.map { song ->
+            val item = song.toMediaItem()
+            val cIndex = if (song.queueTier == QueueTier.CONTEXT) {
+                canonicalIndexMap[song.queueEntryId]
+            } else null
+            if (cIndex != null) QueueShuffle.withQueueMetadata(item, newCanonicalIndex = cIndex) else item
+        }
+
+        val canonicalMediaItems = contextEntries.mapIndexed { idx, s ->
+            QueueShuffle.withQueueMetadata(s.toMediaItem(), newCanonicalIndex = idx)
+        }
+        QueueShuffle.setCanonicalContext(canonicalMediaItems)
+
+        mediaItems
     }
     setMediaItems(items, queueStartIndex(startIndex, items.size, shuffled), 0L)
     prepare()

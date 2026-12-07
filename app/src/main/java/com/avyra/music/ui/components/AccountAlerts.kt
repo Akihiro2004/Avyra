@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -46,17 +51,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avyra.music.data.settings.AppSettings
+import com.avyra.music.ui.icons.SfIcons
+import com.avyra.music.ui.screens.SettingsGroup
 import kotlinx.coroutines.launch
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
 
 /**
- * Same UIAlertController shape as [UpdateAvailableDialog] — frosted card,
- * hairline rules, full-width stacked actions — but with a text field for the
- * one bit of input this alert needs.
+ * The ListenBrainz token, on a page of its own — see [FormPage] for why forms
+ * are no longer alerts.
  */
-@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun ListenBrainzTokenAlert(
     hazeState: HazeState,
@@ -65,42 +70,28 @@ fun ListenBrainzTokenAlert(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertScaffold(hazeState = hazeState, onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 19.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = stringResource(R.string.listenbrainz_token),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = stringResource(R.string.listenbrainz_token_description),
-                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            PillTextField(
+    FormPage(
+        title = stringResource(R.string.listenbrainz_token),
+        description = stringResource(R.string.listenbrainz_token_description),
+        onBack = onDismiss,
+        primaryLabel = stringResource(R.string.save),
+        primaryEnabled = true,
+        onPrimary = onSave,
+    ) {
+        SettingsGroup(topSpacing = 24.dp) {
+            FormTextRow(
                 value = tokenInput,
                 onValueChange = onTokenInputChange,
                 placeholder = stringResource(R.string.api_token),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onSave() }),
+                label = stringResource(R.string.token),
+                isPassword = true,
+                onDone = onSave,
+                focusRequester = rememberAutoFocus(tokenInput.isEmpty()),
             )
         }
-        AlertRule()
-        AlertAction(label = stringResource(R.string.save), emphasised = true, onClick = onSave)
-        AlertRule()
-        AlertAction(label = stringResource(R.string.cancel), emphasised = false, onClick = onDismiss)
     }
 }
 
-@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun LastfmLoginAlert(
     hazeState: HazeState,
@@ -113,60 +104,39 @@ fun LastfmLoginAlert(
     onSignIn: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertScaffold(hazeState = hazeState, onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 19.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = stringResource(R.string.lastfm_login),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = error ?: stringResource(R.string.lastfm_login_description),
-                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
-                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            PillTextField(
+    val ready = usernameInput.isNotBlank() && passwordInput.isNotBlank()
+    FormPage(
+        title = stringResource(R.string.lastfm_login),
+        description = stringResource(R.string.lastfm_login_description),
+        onBack = onDismiss,
+        primaryLabel = stringResource(R.string.sign_in),
+        primaryEnabled = ready,
+        onPrimary = onSignIn,
+        busy = loading,
+        status = error?.let { FormStatus(it, good = false) },
+    ) {
+        SettingsGroup(topSpacing = 24.dp) {
+            FormTextRow(
                 value = usernameInput,
                 onValueChange = onUsernameInputChange,
                 placeholder = stringResource(R.string.username),
+                label = stringResource(R.string.username),
                 enabled = !loading,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                imeAction = ImeAction.Next,
+                focusRequester = rememberAutoFocus(usernameInput.isEmpty()),
             )
-            Spacer(Modifier.height(8.dp))
-            PillTextField(
+            FormDivider()
+            FormTextRow(
                 value = passwordInput,
                 onValueChange = onPasswordInputChange,
                 placeholder = stringResource(R.string.password),
+                label = stringResource(R.string.password),
                 enabled = !loading,
                 isPassword = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = { if (usernameInput.isNotBlank() && passwordInput.isNotBlank()) onSignIn() },
-                ),
+                keyboardType = KeyboardType.Password,
+                onDone = { if (ready) onSignIn() },
             )
         }
-        AlertRule()
-        AlertAction(
-            label = if (loading) stringResource(R.string.signing_in) else stringResource(R.string.sign_in),
-            emphasised = true,
-            onClick = onSignIn,
-            enabled = !loading && usernameInput.isNotBlank() && passwordInput.isNotBlank(),
-        )
-        AlertRule()
-        AlertAction(
-            label = stringResource(R.string.cancel),
-            emphasised = false,
-            onClick = onDismiss,
-            enabled = !loading,
-        )
     }
 }
 
@@ -178,7 +148,6 @@ fun LastfmLoginAlert(
  * was mistyped or has expired is indistinguishable from one that works until
  * Discord is asked about it.
  */
-@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun DiscordTokenAlert(
     hazeState: HazeState,
@@ -189,60 +158,37 @@ fun DiscordTokenAlert(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertScaffold(hazeState = hazeState, onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 19.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = stringResource(R.string.discord_token),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = error ?: stringResource(R.string.discord_token_description),
-                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
-                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            PillTextField(
+    FormPage(
+        title = stringResource(R.string.discord_token),
+        description = stringResource(R.string.discord_token_description),
+        onBack = onDismiss,
+        primaryLabel = stringResource(R.string.save),
+        primaryEnabled = tokenInput.isNotBlank(),
+        onPrimary = onSave,
+        busy = loading,
+        status = error?.let { FormStatus(it, good = false) },
+    ) {
+        SettingsGroup(topSpacing = 24.dp) {
+            FormTextRow(
                 value = tokenInput,
                 onValueChange = onTokenInputChange,
                 placeholder = stringResource(R.string.token),
+                label = stringResource(R.string.token),
                 enabled = !loading,
                 isPassword = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { if (tokenInput.isNotBlank()) onSave() }),
+                onDone = { if (tokenInput.isNotBlank()) onSave() },
+                focusRequester = rememberAutoFocus(tokenInput.isEmpty()),
             )
         }
-        AlertRule()
-        AlertAction(
-            label = if (loading) stringResource(R.string.checking) else stringResource(R.string.save),
-            emphasised = true,
-            onClick = onSave,
-            enabled = !loading && tokenInput.isNotBlank(),
-        )
-        AlertRule()
-        AlertAction(
-            label = stringResource(R.string.cancel),
-            emphasised = false,
-            onClick = onDismiss,
-            enabled = !loading,
-        )
     }
 }
 
 /**
- * One free-text presence field — an activity name, a button label.
+ * One free-text field — an activity name, a button label, a device name.
  *
  * [message] is where the caller explains the field, including which `{...}`
  * variables it accepts, since that is the only place a user would find out.
  */
-@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun TextValueAlert(
     hazeState: HazeState,
@@ -255,58 +201,38 @@ fun TextValueAlert(
     onDismiss: () -> Unit,
     /** False greys Save out — for a field that isn't worth saving empty. */
     saveEnabled: Boolean = true,
-    /** A third action between Save and Cancel, for a value that can be cleared. */
+    /** Offered for a value that can be cleared. */
     onRemove: (() -> Unit)? = null,
 ) {
-    AlertScaffold(hazeState = hazeState, onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 19.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = message,
-                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            PillTextField(
+    FormPage(
+        title = title,
+        description = message,
+        onBack = onDismiss,
+        primaryLabel = stringResource(R.string.save),
+        primaryEnabled = saveEnabled,
+        onPrimary = onSave,
+    ) {
+        SettingsGroup(topSpacing = 24.dp) {
+            FormTextRow(
                 value = value,
                 onValueChange = onValueChange,
                 placeholder = placeholder,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onSave() }),
+                onDone = { if (saveEnabled) onSave() },
+                focusRequester = rememberAutoFocus(true),
             )
         }
-        AlertRule()
-        AlertAction(
-            label = stringResource(R.string.save),
-            emphasised = true,
-            onClick = onSave,
-            enabled = saveEnabled,
-        )
         if (onRemove != null) {
-            AlertRule()
-            AlertAction(label = stringResource(R.string.remove), emphasised = false, onClick = onRemove)
+            SettingsGroup(topSpacing = 20.dp) {
+                FormActionRow(label = stringResource(R.string.remove), onClick = onRemove, destructive = true)
+            }
         }
-        AlertRule()
-        AlertAction(label = stringResource(R.string.cancel), emphasised = false, onClick = onDismiss)
     }
 }
 
 /**
  * One field of a server editor: the value, its change handler, the hint, and
  * how the keyboard behaves on it. The last field always gets Done-to-save
- * while the rest advance with Next, which is what every editor below already
- * did by hand.
+ * while the rest advance with Next.
  */
 data class EditorField(
     val value: String,
@@ -314,15 +240,15 @@ data class EditorField(
     val placeholder: String,
     val keyboardType: KeyboardType = KeyboardType.Text,
     val isPassword: Boolean = false,
+    /** The name in the card's label column; null lets the field run full width. */
+    val label: String? = null,
 )
 
 /**
- * The shape every server editor in this app shares: a centered title, the
- * last test result in place of the description, the fields, then Test above
- * Save above Cancel — plus an optional destructive row between Save and
- * Cancel for an entry that can also be removed.
+ * The page every server editor in this app shares: title and explanation, the
+ * fields in one card, Test in a card of its own with the result beneath it,
+ * an optional red row to remove what is stored, and Save docked at the foot.
  */
-@OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun ServerEditorAlert(
     hazeState: HazeState,
@@ -342,82 +268,48 @@ fun ServerEditorAlert(
     onRemove: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    AlertScaffold(hazeState = hazeState, onDismiss = { if (!testing) onDismiss() }) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 19.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = status ?: description,
-                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
-                color = when {
-                    status == null -> MaterialTheme.colorScheme.onSurface
-                    statusIsGood -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.error
-                },
-                textAlign = TextAlign.Center,
-            )
+    val focus = rememberAutoFocus(fields.firstOrNull()?.value?.isEmpty() == true)
+    FormPage(
+        title = title,
+        description = description,
+        onBack = onDismiss,
+        primaryLabel = stringResource(R.string.save),
+        primaryEnabled = canSubmit,
+        onPrimary = onSave,
+        busy = testing,
+        status = status?.let { FormStatus(it, statusIsGood) },
+    ) {
+        SettingsGroup(topSpacing = 24.dp) {
             fields.forEachIndexed { index, field ->
-                if (index > 0) Spacer(Modifier.height(8.dp))
-                PillTextField(
+                if (index > 0) FormDivider()
+                FormTextRow(
                     value = field.value,
                     onValueChange = field.onChange,
                     placeholder = field.placeholder,
+                    label = field.label,
                     enabled = !testing,
+                    keyboardType = field.keyboardType,
                     isPassword = field.isPassword,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = field.keyboardType,
-                        imeAction = if (index == fields.lastIndex) ImeAction.Done else ImeAction.Next,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { if (canSubmit && !testing) onSave() },
-                    ),
+                    imeAction = if (index == fields.lastIndex) ImeAction.Done else ImeAction.Next,
+                    onDone = { if (canSubmit && !testing) onSave() },
+                    focusRequester = if (index == 0) focus else null,
                 )
             }
         }
-        AlertRule()
-        // Above Save rather than beside it: an address is worth checking before
-        // it is stored, and a row of three cramped buttons is what the Material
-        // dialog did badly.
-        AlertAction(
-            label = if (testing) stringResource(R.string.testing) else stringResource(R.string.test),
-            emphasised = false,
-            onClick = onTest,
-            enabled = canSubmit && !testing,
-        )
-        AlertRule()
-        AlertAction(
-            label = stringResource(R.string.save),
-            emphasised = true,
-            onClick = onSave,
-            enabled = canSubmit && !testing,
-        )
-        if (onRemove != null && removeLabel != null) {
-            AlertRule()
-            AlertAction(
-                label = removeLabel,
-                emphasised = false,
-                destructive = true,
-                onClick = onRemove,
-                enabled = !testing,
+        SettingsGroup(topSpacing = 20.dp) {
+            FormActionRow(
+                label = stringResource(R.string.test_connection),
+                icon = SfIcons.Wifi,
+                onClick = onTest,
+                enabled = canSubmit,
+                busy = testing,
             )
         }
-        AlertRule()
-        AlertAction(
-            label = stringResource(R.string.cancel),
-            emphasised = false,
-            onClick = onDismiss,
-            enabled = !testing,
-        )
+        if (onRemove != null && removeLabel != null) {
+            SettingsGroup(topSpacing = 20.dp) {
+                FormActionRow(label = removeLabel, onClick = onRemove, enabled = !testing, destructive = true)
+            }
+        }
     }
 }
 
@@ -430,6 +322,7 @@ data class FieldConfig(
     val placeholder: String,
     val keyboardType: KeyboardType = KeyboardType.Text,
     val isPassword: Boolean = false,
+    val label: String? = null,
 )
 
 /**
@@ -474,6 +367,7 @@ fun ServerEditorHost(
                 placeholder = field.placeholder,
                 keyboardType = field.keyboardType,
                 isPassword = field.isPassword,
+                label = field.label,
             )
         },
         status = status,
@@ -565,6 +459,7 @@ fun AddonEditorAlert(
                 onChange = onUrlChange,
                 placeholder = urlPlaceholder,
                 keyboardType = KeyboardType.Uri,
+                label = stringResource(R.string.form_url),
             ),
         ),
         status = status,
@@ -696,6 +591,78 @@ fun ConfirmationAlert(
 }
 
 /**
+ * [ConfirmationAlert] with nothing to confirm: a title, an explanation and
+ * one OK. For telling the listener why something didn't happen, in the same
+ * frosted shell as the rest, rather than in a system dialog that looks like
+ * it belongs to another app.
+ */
+@OptIn(ExperimentalHazeMaterialsApi::class)
+@Composable
+fun InfoAlert(
+    hazeState: HazeState,
+    title: String,
+    description: String,
+    onDismiss: () -> Unit,
+    /**
+     * Opens the alert in a window of its own, above every other window.
+     *
+     * Needed whenever what prompted it can be on screen in another window: the
+     * full player and the track menu are both bottom-sheet dialogs, and an
+     * alert drawn in the activity's window opens *behind* them — found only
+     * once the player was closed, long after the tap it was answering.
+     */
+    inOwnWindow: Boolean = false,
+) {
+    if (inOwnWindow) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+            // The scaffold draws its own flat scrim; the platform's would double it.
+            SideEffect { window?.setDimAmount(0f) }
+            InfoAlertFrame(hazeState, title, description, onDismiss, frosted = false)
+        }
+    } else {
+        InfoAlertFrame(hazeState, title, description, onDismiss, frosted = true)
+    }
+}
+
+@Composable
+private fun InfoAlertFrame(
+    hazeState: HazeState,
+    title: String,
+    description: String,
+    onDismiss: () -> Unit,
+    frosted: Boolean,
+) {
+    AlertScaffold(hazeState = hazeState, onDismiss = onDismiss, frosted = frosted) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 19.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.W600),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = description,
+                modifier = Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+        }
+        AlertRule()
+        AlertAction(label = stringResource(android.R.string.ok), emphasised = true, onClick = onDismiss)
+    }
+}
+
+/**
  * Single-select list, ticked like [LyricsSourcesDialog] rather than with radio
  * buttons — same reasoning: a column of Material radios would be the one
  * Material thing left on an otherwise Apple-shaped alert.
@@ -807,9 +774,15 @@ private fun ChoiceRow(
 /** The scrim + frosted card frame shared by every UIAlertController-style dialog. */
 @OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
-private fun AlertScaffold(
+internal fun AlertScaffold(
     hazeState: HazeState,
     onDismiss: () -> Unit,
+    /**
+     * False for an alert in a window of its own, where [hazeState] has nothing
+     * to blur — Haze reads only its own window. The card is then the plain
+     * surface the reduced-blur setting uses; see [InfoAlert]'s `inOwnWindow`.
+     */
+    frosted: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
@@ -818,6 +791,7 @@ private fun AlertScaffold(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .scrimMotion()
             .background(SCRIM_COLOR)
             .clickable(
                 indication = null,
@@ -828,10 +802,11 @@ private fun AlertScaffold(
     ) {
         Column(
             modifier = Modifier
+                .alertMotion()
                 .width(ALERT_WIDTH)
                 .clip(shape)
                 .then(
-                    if (reduceDynamicBlur) {
+                    if (reduceDynamicBlur || !frosted) {
                         Modifier.background(MaterialTheme.colorScheme.surface)
                     } else {
                         Modifier.optimizedHazeEffect(

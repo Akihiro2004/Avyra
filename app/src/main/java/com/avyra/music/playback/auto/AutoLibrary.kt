@@ -61,6 +61,7 @@ object AutoLibrary {
     private const val LIBRARY_LIKED = "avyra:library:liked"
     private const val LIBRARY_PLAYLIST = "avyra:library:pl:"
     private const val RECENT = "avyra:recent"
+    private const val RECENT_ROOT = "avyra:recent:root"
     private const val QUICK_PICKS = "avyra:quickpicks"
 
     /** Whether [mediaId] names a node in this tree rather than a track. */
@@ -100,6 +101,16 @@ object AutoLibrary {
         // the one presentation a car should not have at the top level.
         extras = contentStyle(browsable = GRID, playable = LIST),
     )
+
+    /**
+     * The root a system surface asks for when all it wants is "what was this
+     * app playing" — `LibraryParams.isRecent`, sent by the system's media
+     * resumption and by a car deciding what to show before anything is tapped.
+     * Its only child is the track the saved queue was left on, which is the
+     * answer those surfaces turn into a resume card. Handing them the ordinary
+     * root instead gave them a list of tabs and nothing they could play.
+     */
+    fun recentRoot(): MediaItem = browsable(id = RECENT_ROOT, title = "Recent")
 
     /**
      * The root's children are Auto's tabs, so this list is the whole top-level
@@ -163,6 +174,7 @@ object AutoLibrary {
             items(collectionSongs(context, parentId.removePrefix(DOWNLOADS_COLLECTION)))
 
         parentId == RECENT -> items(recentSongs(context))
+        parentId == RECENT_ROOT -> items(recentSongs(context).take(1))
 
         parentId == LIBRARY -> libraryChildren()
         parentId == LIBRARY_LIKED -> items(likedSongs())
@@ -180,6 +192,7 @@ object AutoLibrary {
      */
     suspend fun item(context: Context, mediaId: String): MediaItem? {
         if (mediaId == ROOT) return root()
+        if (mediaId == RECENT_ROOT) return recentRoot()
         if (!isNode(mediaId)) return songFor(mediaId)?.let(::track)
         // Nodes are cheap to rebuild but only their parent knows their title,
         // so the honest way to answer is to ask the parent for its children.
@@ -212,7 +225,7 @@ object AutoLibrary {
         }
         // Saved playlists and albums, which is how most people actually think
         // about what they took offline.
-        Downloads.savedPlaylists().forEach { collection ->
+        Downloads.savedReleases().forEach { collection ->
             add(
                 browsable(
                     DOWNLOADS_COLLECTION + collection.id,

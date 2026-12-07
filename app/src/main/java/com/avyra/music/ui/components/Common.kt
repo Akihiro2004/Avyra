@@ -1,15 +1,36 @@
 package com.avyra.music.ui.components
 
 import com.avyra.music.R
+import androidx.compose.ui.layout.ContentScale
 import com.avyra.music.ui.LocalPullToRefreshEnabled
 import com.avyra.music.ui.AppUiHost
 import com.avyra.music.ui.AppUi
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
+import com.avyra.music.ui.player.MESH_CYCLE_MILLIS
+import com.avyra.music.ui.player.MeshGradientBackground
+import com.avyra.music.ui.player.WelcomeMeshPalettes
+import com.avyra.music.ui.player.cyclingMeshPalette
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import kotlinx.coroutines.delay
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -23,7 +44,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.SwipeToDismissBoxState
@@ -36,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avyra.music.ui.haptics.Haptic
@@ -44,6 +65,7 @@ import kotlin.math.abs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,6 +104,10 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.avyra.music.data.model.ROW_ART_PX
 import com.avyra.music.data.model.Song
+import com.avyra.music.data.model.isMatchPending
+import com.avyra.music.data.model.isMatchMissing
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material3.CircularProgressIndicator
 import com.avyra.music.data.model.artworkAt
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.composed
@@ -89,17 +115,32 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.border
 
 /**
- * The left and right inset every page's content sits at.
- *
- * It is the same inset the mini player and the tab bar float at, so the edge of
- * a track row, a card or a heading lines up with the edge of the bars stacked
- * below them rather than stepping in from them. One constant, shared by the
- * bars and the pages, is what keeps that true.
+ * The left and right inset every page's content sits at — the artist page's
+ * edge, which every other page now shares, so a track row, a card or a
+ * heading starts at the same place whichever page it is on.
  */
 val PAGE_GUTTER = 16.dp
 
+/**
+ * The inset the floating chrome sits at: the mini player, the tab bar and the
+ * top bar's controls. The same as [PAGE_GUTTER], so the bars' edges line up
+ * with the content scrolling beneath them rather than sitting just outside it.
+ */
+val BAR_GUTTER = PAGE_GUTTER
+
 /** Where a divider under a track row starts: clear of the 52dp of artwork. */
 val ROW_DIVIDER_INSET = PAGE_GUTTER + 68.dp
+
+/**
+ * A numbered row's track-number column, the number centred in it: room for
+ * three digits. It sits between two page gutters — the row's own on the left,
+ * a matching gap before the title on the right — so the number has the same
+ * space either side of it, counted from the screen edge.
+ */
+val TRACK_NUMBER_WIDTH = 24.dp
+
+/** Where a divider under a numbered row starts: at its title, past the number. */
+val NUMBERED_ROW_DIVIDER_INSET = PAGE_GUTTER + TRACK_NUMBER_WIDTH + PAGE_GUTTER
 
 /**
  * How wide the floating bars at the foot of the page — the tab bar and the mini
@@ -142,37 +183,24 @@ val SHELF_CARD_CORNER = 12.dp
 /** The lead card on Home and Discover — see [SHELF_CARD_CORNER]. */
 val HERO_CARD_CORNER = 16.dp
 
-/** Share of the row a lead-shelf card takes, so the next one peeks in past it. */
-private const val HERO_CARD_FRACTION = 0.70f
+/**
+ * A track's thumbnail box at [height]: square for a song, 16:9 at the same
+ * height for a music video — its picture's own shape, as YouTube Music lists
+ * one, rather than a still cropped into a square — unless the listener asked
+ * for square, see [VideoThumbnails].
+ */
+fun Modifier.trackArtSize(height: Dp, isVideo: Boolean): Modifier =
+    if (isVideo && !VideoThumbnails.square) size(width = height * (16f / 9f), height = height) else size(height)
 
 /**
- * How wide a lead-shelf card is ever allowed to get.
- *
- * The fraction alone is a phone measurement wearing a percent sign: 70% of a
- * tablet is a card the better part of a foot across, and a hero card is a
- * caption over some artwork rather than a canvas — blown up that far it stops
- * being the top of a feed and becomes a poster with a shelf hiding under it.
- *
- * Set just clear of what the widest phone asks for (0.70 of 448dp is 314dp), so
- * every phone keeps the width the fraction gives it and only a screen wider than
- * any phone is held back to it.
+ * The "Square video thumbnails" setting, as every surface that sizes a music
+ * video reads it. Compose state rather than a flow so a plain read anywhere in
+ * composition follows it, [trackArtSize] and [VIDEO_CARD_WIDTH][com.avyra.music.ui.screens.VIDEO_CARD_WIDTH]
+ * included, without each caller collecting it.
  */
-private val HERO_CARD_MAX_WIDTH = 320.dp
-
-/** A lead-shelf card's proportions: a touch taller than it is wide. */
-const val HERO_CARD_RATIO = 0.92f
-
-/**
- * How wide a lead-shelf card should be in a row [available] wide — the shared
- * answer for the real shelf and for the skeleton that stands in for it, which
- * have to agree to the pixel or the feed jumps when the data lands.
- *
- * Given the row's own width rather than the window's, so it is still right in
- * the narrower column a tablet leaves once the player has taken its pane.
- * Height follows from [HERO_CARD_RATIO], so the card keeps its shape at any
- * width.
- */
-fun heroCardWidth(available: Dp): Dp = minOf(available * HERO_CARD_FRACTION, HERO_CARD_MAX_WIDTH)
+object VideoThumbnails {
+    var square by mutableStateOf(false)
+}
 
 /** Share of the row a page of tracks takes, so the next page peeks in past it. */
 private const val TRACK_COLUMN_FRACTION = 0.88f
@@ -180,7 +208,7 @@ private const val TRACK_COLUMN_FRACTION = 0.88f
 /**
  * How wide a sideways-paging column of track rows is ever allowed to get.
  *
- * Same trap [HERO_CARD_MAX_WIDTH] answers, and worse for a list: a track row is
+ * A fraction alone is a phone measurement wearing a percent sign, and a track row is
  * artwork, a title and a subtitle, none of which have any use for more room. At
  * 88% of a tablet the row's contents stay their own size and the space all lands
  * between the title and the overflow button, so four songs eat the width of the
@@ -312,9 +340,63 @@ fun SongRow(
     isPlaying: Boolean = false,
     /** Accent supplied by artwork-tinted pages. */
     activeTint: Color = MaterialTheme.colorScheme.primary,
+    /** Search results use artwork bars instead of the usual current-song icon. */
+    searchPlayingStyle: Boolean = false,
     /** True while a Downloads row belongs to the current multi-selection. */
     selected: Boolean = false,
+    /**
+     * Leads the artist line with the tier the row's source offered — Lossless,
+     * Hi-Res Lossless, Dolby Atmos, High quality — for lists where rows from
+     * different catalogues sit side by side: the Addons search.
+     */
+    showSourceQuality: Boolean = false,
+    /**
+     * A control of the page's own, drawn just ahead of the ⋮ — the Cached
+     * songs folder's per-track download button. Null on every other list.
+     */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
+    SwipeToQueueBox(
+        onSwipeToQueue = onSwipeToQueue,
+        modifier = modifier,
+    ) {
+        SongRowContent(
+            song = song,
+            onClick = onClick,
+            onLongPress = onLongPress,
+            onMore = onMore ?: onLongPress,
+            modifier = if (onSwipeToQueue != null) Modifier.background(rowBackground) else modifier,
+            trackNumber = trackNumber,
+            subtitleColor = subtitleColor,
+            downloadedTint = downloadedTint,
+            isCurrent = isCurrent,
+            isPlaying = isPlaying,
+            activeTint = activeTint,
+            searchPlayingStyle = searchPlayingStyle,
+            selected = selected,
+            showSourceQuality = showSourceQuality,
+            trailing = trailing,
+        )
+    }
+}
+
+/**
+ * Wraps content with a swipe gesture revealing [QueueSwipeBackground] that
+ * triggers [onSwipeToQueue] when swiped past 45% of width and snaps back.
+ * If [onSwipeToQueue] is null, renders [content] directly.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SwipeToQueueBox(
+    onSwipeToQueue: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    if (onSwipeToQueue == null) {
+        content()
+        return
+    }
+
     val haptics = rememberHaptics()
     val swipeStateHolder = remember { mutableStateOf<SwipeToDismissBoxState?>(null) }
     var boxWidth by remember { mutableFloatStateOf(0f) }
@@ -336,24 +418,6 @@ fun SongRow(
         positionalThreshold = { distance -> distance * 0.5f },
     )
     swipeStateHolder.value = swipeState
-
-    if (onSwipeToQueue == null) {
-        SongRowContent(
-            song = song,
-            onClick = onClick,
-            onLongPress = onLongPress,
-            onMore = onMore ?: onLongPress,
-            modifier = modifier,
-            trackNumber = trackNumber,
-            subtitleColor = subtitleColor,
-            downloadedTint = downloadedTint,
-            isCurrent = isCurrent,
-            isPlaying = isPlaying,
-            activeTint = activeTint,
-            selected = selected,
-        )
-        return
-    }
 
     // The row reveals "Queue" from the first pixel of the drag, but it only
     // *commits* past 45% of the width — so without this the label is a promise
@@ -384,20 +448,7 @@ fun SongRow(
         modifier = modifier.onSizeChanged { boxWidth = it.width.toFloat() },
         backgroundContent = { QueueSwipeBackground(swipeState) },
     ) {
-        SongRowContent(
-            song = song,
-            onClick = onClick,
-            onLongPress = onLongPress,
-            onMore = onMore ?: onLongPress,
-            modifier = Modifier.background(rowBackground),
-            trackNumber = trackNumber,
-            subtitleColor = subtitleColor,
-            downloadedTint = downloadedTint,
-            isCurrent = isCurrent,
-            isPlaying = isPlaying,
-            activeTint = activeTint,
-            selected = selected,
-        )
+        content()
     }
 }
 
@@ -421,7 +472,7 @@ private fun QueueSwipeBackground(swipeState: SwipeToDismissBoxState) {
                 }
             }
             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
-            .padding(horizontal = PAGE_GUTTER + 6.dp),
+            .padding(horizontal = PAGE_GUTTER),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -462,30 +513,48 @@ private fun SongRowContent(
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
     activeTint: Color = MaterialTheme.colorScheme.primary,
+    searchPlayingStyle: Boolean = false,
     selected: Boolean = false,
+    showSourceQuality: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val titleColor by animateColorAsState(
-        targetValue = if (isCurrent) activeTint else MaterialTheme.colorScheme.onBackground,
+        targetValue = if (isCurrent && !searchPlayingStyle) activeTint else MaterialTheme.colorScheme.onBackground,
         label = "song row title",
     )
     val activeBackground by animateColorAsState(
-        targetValue = if (isCurrent || selected) activeTint.copy(alpha = 0.14f) else Color.Transparent,
+        targetValue = if ((isCurrent && !searchPlayingStyle) || selected) activeTint.copy(alpha = 0.14f) else Color.Transparent,
         label = "song row background",
     )
+    // A Spotify track still being matched to a YouTube Music song, or one that
+    // has no match: shown, but not something a tap or a menu can act on.
+    val matching = song.isMatchPending
+    val unavailable = song.isMatchMissing
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .alpha(if (unavailable) 0.45f else 1f)
             .background(activeBackground)
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .longPressMenuClickable(
+                onClick = onClick,
+                onLongClick = onLongPress,
+                liftPadding = PaddingValues(horizontal = PAGE_GUTTER),
+            )
             .contextClick(onMore ?: onLongPress)
             .padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (trackNumber != null) {
-            // Same 52dp the artwork would take, so a numbered list and an
-            // illustrated one share a left edge and a divider inset.
-            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-                if (isCurrent) {
+            // Centred between the screen edge and the title (see
+            // [TRACK_NUMBER_WIDTH]). Same height as the artwork, so rows stay
+            // level.
+            Box(
+                Modifier.width(TRACK_NUMBER_WIDTH).height(52.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (searchPlayingStyle && isCurrent && isPlaying) {
+                    SearchPlayingBars()
+                } else if (isCurrent) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
                         contentDescription = stringResource(R.string.now_playing),
@@ -497,21 +566,31 @@ private fun SongRowContent(
                         text = "$trackNumber",
                         style = MaterialTheme.typography.bodyLarge,
                         color = subtitleColor,
+                        maxLines = 1,
                     )
                 }
             }
         } else {
-            AsyncImage(
-                model = com.avyra.music.ui.player.rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .thumbnailBorder(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            )
+            Box(Modifier.trackArtSize(52.dp, song.isVideo)) {
+                AsyncImage(
+                    model = com.avyra.music.ui.player.rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .thumbnailBorder(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                )
+                if (searchPlayingStyle && isCurrent && isPlaying) {
+                    SearchPlayingBars(Modifier.align(Alignment.Center))
+                }
+            }
         }
-        Spacer(Modifier.width(14.dp))
+        // A number is followed by the page gutter again, so the gap from the
+        // screen edge to the number and from the number to the title match,
+        // whatever its digit count.
+        Spacer(Modifier.width(if (trackNumber == null) 14.dp else PAGE_GUTTER))
         Column(Modifier.weight(1f)) {
             ExplicitSongTitle(
                 song = song,
@@ -519,16 +598,27 @@ private fun SongRowContent(
                 color = titleColor,
             )
             Spacer(Modifier.height(2.dp))
-            Text(
-                text = listOfNotNull(
-                    song.artist.takeIf { it.isNotBlank() },
-                    song.downloadFormat,
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = subtitleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val subtitle = listOfNotNull(
+                song.artist.takeIf { it.isNotBlank() },
+                song.downloadFormat,
+            ).joinToString(" · ")
+            val quality = if (showSourceQuality) song.sourceQualityBadge() else null
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (quality != null) {
+                    SourceQualityBadge(
+                        quality = quality,
+                        color = subtitleColor,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                Text(
+                    text = if (quality != null && subtitle.isNotEmpty()) " · $subtitle" else subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (downloadedTint != null) {
             DownloadedBadge(song.videoId, downloadedTint)
@@ -542,7 +632,7 @@ private fun SongRowContent(
                 modifier = Modifier.size(20.dp),
             )
         }
-        if (isCurrent && trackNumber == null) {
+        if (isCurrent && trackNumber == null && !searchPlayingStyle) {
             Spacer(Modifier.width(8.dp))
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
@@ -551,28 +641,161 @@ private fun SongRowContent(
                 modifier = Modifier.size(20.dp),
             )
         }
-        song.durationText?.let {
+        if (matching) {
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = it,
-                style = MaterialTheme.typography.labelMedium,
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
                 color = subtitleColor,
             )
+        } else {
+            song.durationText?.let {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = subtitleColor,
+                )
+            }
+        }
+        if (trailing != null && !matching && !unavailable) {
+            Spacer(Modifier.width(4.dp))
+            trailing()
         }
         // Same sheet the long-press opens, for anyone who doesn't think to hold.
-        if (onMore != null) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onMore),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Rounded.MoreVert,
-                    contentDescription = stringResource(R.string.more),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
+        if (onMore != null && !matching && !unavailable) {
+            RowMoreButton(onClick = onMore, tint = subtitleColor)
+        }
+    }
+}
+
+/**
+ * The ⋮ at the end of a row. Its circle is a touch target nobody sees, so it
+ * hangs [ROW_MORE_OUTSET] into the page gutter: the dots end at the row's
+ * content edge, mirroring the artwork on the left, rather than a whole
+ * button's width short of it — and the row's text gets that width back.
+ */
+@Composable
+fun RowMoreButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    iconSize: Dp = 20.dp,
+) {
+    Box(
+        modifier = modifier
+            .leftOutOfHeldPicture()
+            .hangIntoGutter(ROW_MORE_OUTSET)
+            .size(36.dp)
+            .menuAnchor()
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Rounded.MoreVert,
+            contentDescription = stringResource(R.string.more),
+            tint = tint,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/** How far a row's [RowMoreButton] reaches past the content edge into the gutter. */
+val ROW_MORE_OUTSET = 14.dp
+
+/**
+ * Lays a trailing control out [outset] narrower than it draws, so it overhangs
+ * its row's end edge by that much: for buttons whose glyph is far smaller than
+ * their touch target, which would otherwise sit visibly inset from the edge.
+ */
+fun Modifier.hangIntoGutter(outset: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val width = (placeable.width - outset.roundToPx()).coerceAtLeast(0)
+    layout(width, placeable.height) { placeable.place(0, 0) }
+}
+
+
+/**
+ * The gap a decorative loop leaves after each of its frames before asking for
+ * the next: 25ms lands the next frame on the vsync a thirtieth of a second on,
+ * at 60, 90 and 120Hz alike.
+ *
+ * Every frame of anything inside the page is a frame of the whole page — the
+ * glass bars sample it live, so they record it again and re-run their blur —
+ * and asked for on every vsync, a 14dp glyph alone kept a 120Hz phone
+ * redrawing the screen without pause until it ran hot and throttled. Nothing
+ * that only decorates needs more than thirty.
+ */
+const val MOTION_FRAME_GAP_MS = 25L
+
+/**
+ * Whether the playing bars may move. Off while the row they sit in isn't
+ * really being looked at — Now Playing pulled up over the page, the app in
+ * the background, or the page on its way out — when they would go on
+ * redrawing a page nobody can see. They hold where they are and carry on
+ * from there when the page is back.
+ */
+val LocalPlayingBarsMotion = compositionLocalOf { true }
+
+/** Each bar's lowest point; all three peak at full height. */
+private val PLAYING_BAR_MINIMUMS = floatArrayOf(0.38f, 0.78f, 0.52f)
+
+/**
+ * Bar [index]'s height at [ms]: up from [minimum] to full and back down over
+ * its own period, then the same again in reverse, so the three drift in and
+ * out of step rather than marching.
+ */
+private fun playingBarHeight(index: Int, minimum: Float, ms: Long): Float {
+    val duration = 520 + index * 130
+    val peak = 260 + index * 50
+    var t = (ms % (2L * duration)).toInt()
+    if (t > duration) t = 2 * duration - t
+    return if (t <= peak) {
+        minimum + (1f - minimum) * t / peak
+    } else {
+        1f - (1f - minimum) * (t - peak) / (duration - peak)
+    }
+}
+
+@Composable
+fun SearchPlayingBars(modifier: Modifier = Modifier) {
+    // Time in motion rather than an animation per bar: read only in the draw
+    // below, so a frame of it redraws this canvas and never recomposes or
+    // re-lays out the row it sits in.
+    val elapsedNanos = remember { mutableLongStateOf(0L) }
+    val running = LocalPlayingBarsMotion.current
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var last = Long.MIN_VALUE
+        while (true) {
+            withFrameNanos { now ->
+                if (last != Long.MIN_VALUE) elapsedNanos.longValue += now - last
+                last = now
+            }
+            delay(MOTION_FRAME_GAP_MS)
+        }
+    }
+    // The plate is a fixed square so only the bars move, never the box around them.
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.52f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size(width = 13.dp, height = 14.dp)) {
+            val barWidth = 3.dp.toPx()
+            val step = barWidth + 2.dp.toPx()
+            val corner = CornerRadius(minOf(2.dp.toPx(), barWidth / 2f))
+            val ms = elapsedNanos.longValue / 1_000_000L
+            PLAYING_BAR_MINIMUMS.forEachIndexed { index, minimum ->
+                val height = size.height * playingBarHeight(index, minimum, ms)
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(index * step, size.height - height),
+                    size = Size(barWidth, height),
+                    cornerRadius = corner,
                 )
             }
         }
@@ -637,35 +860,80 @@ fun PullToRefresh(
     }
 }
 
-/** Slim dismissible-looking prompt shown atop Home while signed out. */
+/**
+ * The prompt atop Home while signed out: a card in the welcome pages' living
+ * mesh, so the one thing Home asks of a signed-out listener looks like an
+ * invitation from the app rather than a settings row that wandered in.
+ *
+ * Drawn white-on-colour in either theme, like Replay and the welcome — the
+ * mesh is the card, and white type is what sits on colour.
+ */
 @Composable
-fun SignInBanner(onSignIn: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
+fun SignInBanner(
+    onSignIn: () -> Unit,
+    modifier: Modifier = Modifier,
+    /**
+     * Whether the mesh may move. Off, it finishes the fade it is in and rests:
+     * a blurred layer re-drawn every frame is not something to leave running
+     * under a scroll, or under the player where nobody sees it.
+     */
+    motion: Boolean = true,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.98f else 1f, spring(stiffness = 900f), label = "signInScale")
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = PAGE_GUTTER, vertical = 8.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onSignIn)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onSignIn),
     ) {
-        Column(Modifier.weight(1f)) {
+        // A card is a few hundred dp the reader is looking straight at, which
+        // is the case the mesh lets keep moving — see its `continuous` note.
+        MeshGradientBackground(
+            palette = cyclingMeshPalette(WelcomeMeshPalettes, running = motion),
+            modifier = Modifier.matchParentSize(),
+            continuous = true,
+            paused = !motion,
+            driftMillis = 6_000,
+            blurRadius = 36.dp,
+            colorFadeMillis = MESH_CYCLE_MILLIS,
+        )
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 18.dp)) {
             Text(
                 text = stringResource(R.string.sign_in_youtube_music),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.W800,
+                color = Color.White,
             )
-            Text(
-                text = stringResource(R.string.personalized_recommendations),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Spacer(Modifier.height(16.dp))
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .padding(start = 16.dp, end = 20.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_google_g),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.sign_in_with_google),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.W700,
+                    color = Color.Black,
+                )
+            }
         }
-        Spacer(Modifier.width(12.dp))
-        Button(onClick = onSignIn) { Text(stringResource(R.string.sign_in)) }
     }
 }
 
@@ -820,6 +1088,33 @@ fun LibraryIconTile(
     }
 }
 
+/**
+ * [LibraryIconTile] for a brand mark rather than a glyph — the Spotify logo. A
+ * mark is drawn in the page's own text colour, white on dark and black on
+ * light, with its cut-outs left clear.
+ */
+@Composable
+fun LibraryIconTile(
+    painter: androidx.compose.ui.graphics.painter.Painter,
+    container: Color = MaterialTheme.colorScheme.surfaceVariant,
+    tint: Color = MaterialTheme.colorScheme.onBackground,
+) {
+    Box(
+        modifier = Modifier
+            .size(LIST_ROW_ART)
+            .clip(RoundedCornerShape(LIST_ROW_CORNER))
+            .background(container),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painter,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(26.dp),
+        )
+    }
+}
+
 @Composable
 fun MessageState(
     message: String,
@@ -830,7 +1125,7 @@ fun MessageState(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = PAGE_GUTTER + 12.dp, vertical = 48.dp),
+            .padding(horizontal = PAGE_GUTTER + 6.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
