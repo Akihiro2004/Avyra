@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Minus, MoreHorizontal, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, MoreHorizontal, Plus, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import {
@@ -562,6 +562,11 @@ export function TrackMenuItems({
       <MenuItem icon={<InfoIcon size={17} />} onSelect={() => (onClose(), openSongInfo(track))}>
         Song Info
       </MenuItem>
+      {config.desktop && (
+        <MenuItem icon={<SlidersHorizontal size={17} />} onSelect={() => go(async () => '/settings/sound')}>
+          Equalizer
+        </MenuItem>
+      )}
 
       {nowPlaying && (
         <>

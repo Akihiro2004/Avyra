@@ -26,6 +26,13 @@ export const useLyricsUi = create<LyricsUi>()((set) => ({
     }),
 }));
 
+/** Asks again for [videoId], from the top: lyrics on this computer changed (imported, removed, edited). */
+export function relookupLyrics(videoId: string): void {
+  forgetLyrics();
+  useLyricsUi.getState().pick(videoId, null);
+  void queryClient.invalidateQueries({ queryKey: ['lyrics', videoId] });
+}
+
 // A host the extension was refused for has been allowed: ask again.
 onGranted(() => {
   forgetLyrics();

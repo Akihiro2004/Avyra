@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { desktop, type LocalLyricsFile } from '@/desktop';
 import { line, withBackgroundVocals, type LyricLine } from './model';
+import { looksLikeSrt, parseDoc, serializeDoc } from './editor/doc';
 import { parseProvider, type Parsed } from './parse';
 
 /**
@@ -18,8 +19,9 @@ export const LOCAL_SOURCE_LABELS: Record<LocalSourceId, string> = { imported: 'I
 
 export const isLocalSource = (id: string | null | undefined): id is LocalSourceId => id === 'imported' || id === 'file';
 
-/** A file's text as lines: TTML, enhanced or plain LRC (with its [offset:]), else plain words. */
+/** A file's text as lines: TTML, enhanced or plain LRC (with its [offset:]), SRT captions, else plain words. */
 export function parseLocal(text: string): Parsed | null {
+  if (looksLikeSrt(text)) text = serializeDoc(parseDoc(text));
   const parsed = parseProvider(text);
   if (parsed) return parsed;
   // The providers' parser turns away text that reads like an error page; a file of the listener's is never that.

@@ -143,6 +143,9 @@ interface DesktopApi {
     imported(videoId: string): Promise<LocalLyricsFile | null>;
     import(videoId: string): Promise<LocalLyricsFile | null>;
     removeImported(videoId: string): Promise<boolean>;
+    /** The lyrics editor: save as this song's imported lyrics, or write an .lrc where the listener picks. */
+    save?(videoId: string, text: string): Promise<boolean>;
+    export?(videoId: string, text: string, name: string): Promise<boolean>;
   };
   cache?: {
     put(videoId: string, extension: string, bytes: Uint8Array): Promise<boolean>;

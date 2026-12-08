@@ -9,36 +9,31 @@ import { create } from 'zustand';
  * so it runs on the audio thread; switched off, the master goes straight out.
  */
 
-export const BANDS_HZ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
-export const BAND_MAX_DB = 12;
+import {
+  autoPreamp,
+  cloneBands,
+  EQ_PRESETS,
+  fromGraphic,
+  matchPreset,
+  PREAMP_MAX,
+  PREAMP_MIN,
+  sameBands,
+  sanitizeBands,
+  type Character,
+  type EqBand,
+} from './eq/model';
+import type { EqConfig, EqMeter } from './eq/eq.worklet';
+import eqWorkletUrl from './eq/eq.worklet.ts?worker&url';
+
+export { EQ_PRESETS, matchPreset };
+
 /** Effect sliders run 0..10, as on the phone (AppSettings.SOUND_MAX). */
 export const EFFECT_MAX = 10;
 const SURROUND_DEFAULT = 6;
 
-type Bands = number[];
-
-export const EQ_PRESETS: Record<string, Bands> = {
-  Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  Acoustic: [2.5, 2.5, 2, 1, 0.5, 0.5, 1.5, 2, 2, 1.5],
-  'Bass Boost': [6, 5.5, 4.5, 2.5, 0.5, 0, 0, 0, 0, 0],
-  'Bass Cut': [-6, -5.5, -4.5, -2.5, -0.5, 0, 0, 0, 0, 0],
-  Vocal: [-2.5, -2, -1, 0.5, 2, 3, 3, 2, 0.5, -0.5],
-  'Treble Boost': [0, 0, 0, 0, 0, 0.5, 1.5, 3, 4.5, 5.5],
-  'Treble Cut': [0, 0, 0, 0, 0, -0.5, -1.5, -3, -4.5, -5.5],
-  Loudness: [5.5, 4.5, 2.5, 0, -1, -1, 0, 1.5, 3.5, 4.5],
-  'Spoken Word': [-5, -4, -2, 0.5, 2.5, 3.5, 3.5, 2, 0, -2],
-  Pop: [-1, 0.5, 2, 3, 2, 0, -0.5, 0, 1, 1.5],
-  Electronic: [5, 4.5, 2, 0, -1, 0.5, 1, 2.5, 3.5, 4],
-  Rock: [4.5, 3.5, 2, -0.5, -1.5, -1, 1, 2.5, 3.5, 3.5],
-  'Hip-Hop': [6, 5, 3, 1, -0.5, -0.5, 0.5, 1, 2, 2.5],
-  Jazz: [3, 2.5, 1.5, 1, -0.5, -0.5, 0.5, 1.5, 2, 2.5],
-  Classical: [3, 2.5, 2, 1, 0, 0, 0.5, 1.5, 2.5, 3],
-  'Small Speakers': [1, 3.5, 4.5, 3, 1, 0, -0.5, -1, -1.5, -2],
-  'Late Night': [2.5, 2, 1, 0.5, 1, 1.5, 1, -0.5, -2, -3],
-};
-
 export interface SoundTuning {
-  bands: Bands;
+  /** The parametric equaliser's bands (playback/eq). */
+  bands: EqBand[];
   clarity: number;
   bass: number;
   ambience: number;
@@ -46,8 +41,9 @@ export interface SoundTuning {
   boost: number;
 }
 
-const profile = (bands: Bands, clarity: number, bass: number, ambience: number, surround: number, boost: number): SoundTuning => ({
-  bands,
+/** Profiles are the phone's: its 10-band graphic curves, now as parametric bands. */
+const profile = (levels: number[], clarity: number, bass: number, ambience: number, surround: number, boost: number) => () => ({
+  bands: fromGraphic(levels),
   clarity,
   bass,
   ambience,
@@ -55,27 +51,26 @@ const profile = (bands: Bands, clarity: number, bass: number, ambience: number, 
   boost,
 });
 
-export const SOUND_PROFILES: Record<string, SoundTuning> = {
-  Natural: profile(EQ_PRESETS.Flat!, 0, 0, 0, 0, 0),
+export const SOUND_PROFILES: Record<string, () => SoundTuning> = {
+  Natural: profile([], 0, 0, 0, 0, 0),
   Signature: profile([2, 1.5, 0.5, 0, 0, 0, 0.5, 1, 1.5, 1.5], 3, 3, 1, 4, 2),
-  'Bass Boost': profile(EQ_PRESETS['Bass Boost']!, 1, 6, 0, 3, 3),
-  Vocal: profile(EQ_PRESETS.Vocal!, 4, 0, 1, 2, 2),
-  Party: profile(EQ_PRESETS.Electronic!, 3, 5, 0, 6, 4),
-  Rock: profile(EQ_PRESETS.Rock!, 3, 2, 1, 4, 3),
-  'Hip-Hop': profile(EQ_PRESETS['Hip-Hop']!, 2, 6, 0, 3, 3),
-  Pop: profile(EQ_PRESETS.Pop!, 3, 2, 1, 4, 2),
-  Acoustic: profile(EQ_PRESETS.Acoustic!, 3, 1, 3, 3, 1),
-  Classical: profile(EQ_PRESETS.Classical!, 2, 0, 4, 5, 0),
-  Podcast: profile(EQ_PRESETS['Spoken Word']!, 4, 0, 0, 0, 5),
-  'Late Night': profile(EQ_PRESETS['Late Night']!, 1, 2, 0, 2, 6),
-  'Small Speakers': profile(EQ_PRESETS['Small Speakers']!, 2, 7, 0, 2, 5),
+  'Bass Boost': profile([6, 5.5, 4.5, 2.5, 0.5, 0, 0, 0, 0, 0], 1, 6, 0, 3, 3),
+  Vocal: profile([-2.5, -2, -1, 0.5, 2, 3, 3, 2, 0.5, -0.5], 4, 0, 1, 2, 2),
+  Party: profile([5, 4.5, 2, 0, -1, 0.5, 1, 2.5, 3.5, 4], 3, 5, 0, 6, 4),
+  Rock: profile([4.5, 3.5, 2, -0.5, -1.5, -1, 1, 2.5, 3.5, 3.5], 3, 2, 1, 4, 3),
+  'Hip-Hop': profile([6, 5, 3, 1, -0.5, -0.5, 0.5, 1, 2, 2.5], 2, 6, 0, 3, 3),
+  Pop: profile([-1, 0.5, 2, 3, 2, 0, -0.5, 0, 1, 1.5], 3, 2, 1, 4, 2),
+  Acoustic: profile([2.5, 2.5, 2, 1, 0.5, 0.5, 1.5, 2, 2, 1.5], 3, 1, 3, 3, 1),
+  Classical: profile([3, 2.5, 2, 1, 0, 0, 0.5, 1.5, 2.5, 3], 2, 0, 4, 5, 0),
+  Podcast: profile([-5, -4, -2, 0.5, 2.5, 3.5, 3.5, 2, 0, -2], 4, 0, 0, 0, 5),
+  'Late Night': profile([2.5, 2, 1, 0.5, 1, 1.5, 1, -0.5, -2, -3], 1, 2, 0, 2, 6),
+  'Small Speakers': profile([1, 3.5, 4.5, 3, 1, 0, -0.5, -1, -1.5, -2], 2, 7, 0, 2, 5),
 };
-
-const sameBands = (a: Bands, b: Bands) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) < 0.05);
 
 /** The profile [t] is exactly, or null once anything was moved off it. */
 export function matchProfile(t: SoundTuning): string | null {
-  for (const [name, p] of Object.entries(SOUND_PROFILES)) {
+  for (const [name, make] of Object.entries(SOUND_PROFILES)) {
+    const p = make();
     if (
       sameBands(p.bands, t.bands) &&
       p.clarity === t.clarity &&
@@ -90,20 +85,25 @@ export function matchProfile(t: SoundTuning): string | null {
   return null;
 }
 
-/** The preset [bands] is exactly, or null. */
-export function matchPreset(bands: Bands): string | null {
-  return Object.entries(EQ_PRESETS).find(([, p]) => sameBands(p, bands))?.[0] ?? null;
-}
-
-/** Make-up gain for a curve: half of the biggest boost is taken back, so boosting never clips. */
-export function eqMakeupDb(bands: Bands): number {
-  return -0.5 * Math.max(0, ...bands);
-}
-
 // ---- settings ----
+
+/** What A/B keeps for the slot you're not hearing. */
+export interface EqSnapshot {
+  bands: EqBand[];
+  preamp: number;
+  autoGain: boolean;
+}
 
 export interface SoundState extends SoundTuning {
   enabled: boolean;
+  /** dB in front of the bands; with [autoGain] it follows the curve's loudest point instead. */
+  preamp: number;
+  autoGain: boolean;
+  character: Character;
+  /** The EQ alone, bypassed (the effects stay): for before/after. */
+  bypass: boolean;
+  slot: 'A' | 'B';
+  other: EqSnapshot | null;
 }
 
 const KEY = 'avyra:sound';
@@ -111,16 +111,27 @@ const clamp = (v: unknown, lo: number, hi: number, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
 function load(): SoundState {
-  let raw: Partial<SoundState> = {};
+  let raw: Partial<Omit<SoundState, 'bands'>> & { bands?: unknown } = {};
   try {
-    raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<SoundState>;
+    raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as typeof raw;
   } catch {
     /* a damaged entry starts over */
   }
-  const bands = BANDS_HZ.map((_, i) => clamp(raw.bands?.[i], -BAND_MAX_DB, BAND_MAX_DB, 0));
+  // Before the parametric EQ the bands were ten graphic levels (numbers).
+  const legacy = Array.isArray(raw.bands) && raw.bands.every((v) => typeof v === 'number');
+  const bands = legacy ? fromGraphic(raw.bands as number[]) : sanitizeBands(raw.bands);
+  const other = raw.other && typeof raw.other === 'object' ? raw.other : null;
   return {
     enabled: raw.enabled === true,
     bands,
+    preamp: clamp(raw.preamp, PREAMP_MIN, PREAMP_MAX, 0),
+    autoGain: legacy || raw.autoGain !== false,
+    character: raw.character === 'classic' ? 'classic' : 'matched',
+    bypass: false,
+    slot: raw.slot === 'B' ? 'B' : 'A',
+    other: other
+      ? { bands: sanitizeBands(other.bands), preamp: clamp(other.preamp, PREAMP_MIN, PREAMP_MAX, 0), autoGain: other.autoGain !== false }
+      : null,
     clarity: clamp(raw.clarity, 0, EFFECT_MAX, 0),
     bass: clamp(raw.bass, 0, EFFECT_MAX, 0),
     ambience: clamp(raw.ambience, 0, EFFECT_MAX, 0),
@@ -130,22 +141,104 @@ function load(): SoundState {
 }
 
 export const useSound = create<SoundState>()(() => load());
-useSound.subscribe((s) => localStorage.setItem(KEY, JSON.stringify(s)));
+// Bypass is a momentary comparison, never kept.
+useSound.subscribe((s) => localStorage.setItem(KEY, JSON.stringify({ ...s, bypass: false })));
 
 export const setSound = (patch: Partial<SoundState>) => useSound.setState(patch);
-export const setBand = (i: number, db: number) =>
-  useSound.setState((s) => ({ bands: s.bands.map((v, n) => (n === i ? Math.round(clamp(db, -BAND_MAX_DB, BAND_MAX_DB, 0) * 2) / 2 : v)) }));
+export const setBands = (bands: EqBand[]) => useSound.setState({ bands });
+export const updateBand = (id: number, patch: Partial<EqBand>) =>
+  useSound.setState((s) => ({ bands: s.bands.map((b) => (b.id === id ? { ...b, ...patch } : b)) }));
 export const applyProfile = (name: string) => {
-  const p = SOUND_PROFILES[name];
-  if (p) useSound.setState({ ...p, bands: [...p.bands] });
+  const p = SOUND_PROFILES[name]?.();
+  if (p) useSound.setState({ ...p, bands: cloneBands(p.bands) });
+};
+export const applyEqPreset = (name: string) => {
+  const make = EQ_PRESETS[name];
+  if (make) useSound.setState({ bands: make() });
 };
 export const resetSound = () => applyProfile('Natural');
+
+/** The preamp in effect: the set one, or Auto's. */
+export const effectivePreamp = (s: Pick<SoundState, 'bands' | 'preamp' | 'autoGain' | 'character'>) =>
+  s.autoGain ? autoPreamp(s.bands, s.character) : s.preamp;
+
+/** A/B: swap to the other slot (the first switch copies this one over, so B starts where A is). */
+export function switchSlot() {
+  useSound.setState((s) => {
+    const here: EqSnapshot = { bands: s.bands, preamp: s.preamp, autoGain: s.autoGain };
+    const there = s.other ?? { ...here, bands: cloneBands(here.bands) };
+    return { slot: s.slot === 'A' ? 'B' : 'A', other: here, bands: there.bands, preamp: there.preamp, autoGain: there.autoGain };
+  });
+}
+/** Copies the slot you're hearing onto the other one. */
+export const copySlot = () =>
+  useSound.setState((s) => ({ other: { bands: cloneBands(s.bands), preamp: s.preamp, autoGain: s.autoGain } }));
+
+// ---- user presets ----
+
+const PRESETS_KEY = 'avyra:eq-presets';
+export interface UserPreset {
+  name: string;
+  bands: EqBand[];
+  preamp: number;
+  autoGain: boolean;
+}
+function loadUserPresets(): UserPreset[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PRESETS_KEY) ?? '[]') as Partial<UserPreset>[];
+    return raw
+      .filter((p) => typeof p?.name === 'string')
+      .map((p) => ({ name: p.name!.slice(0, 60), bands: sanitizeBands(p.bands), preamp: clamp(p.preamp, PREAMP_MIN, PREAMP_MAX, 0), autoGain: p.autoGain !== false }));
+  } catch {
+    return [];
+  }
+}
+export const useUserPresets = create<{ presets: UserPreset[] }>()(() => ({ presets: loadUserPresets() }));
+useUserPresets.subscribe((s) => localStorage.setItem(PRESETS_KEY, JSON.stringify(s.presets)));
+export function saveUserPreset(name: string) {
+  const { bands, preamp, autoGain } = useSound.getState();
+  const preset = { name, bands: cloneBands(bands), preamp, autoGain };
+  useUserPresets.setState((s) => ({ presets: [...s.presets.filter((p) => p.name !== name), preset].sort((a, b) => a.name.localeCompare(b.name)) }));
+}
+export const deleteUserPreset = (name: string) => useUserPresets.setState((s) => ({ presets: s.presets.filter((p) => p.name !== name) }));
+export function applyUserPreset(name: string) {
+  const p = useUserPresets.getState().presets.find((x) => x.name === name);
+  if (p) useSound.setState({ bands: cloneBands(p.bands), preamp: p.preamp, autoGain: p.autoGain });
+}
+
+// ---- solo and meters (live, not settings) ----
+
+let eqPort: MessagePort | null = null;
+let solo: number | null = null;
+let meter: EqMeter | null = null;
+const meterListeners = new Set<(m: EqMeter) => void>();
+
+/** Hear only the region band [id] works on; null to stop. */
+export function setEqSolo(id: number | null) {
+  solo = id;
+  postEq(useSound.getState());
+}
+export const eqSolo = () => solo;
+export const eqMeter = () => meter;
+export function onEqMeter(listener: (m: EqMeter) => void): () => void {
+  meterListeners.add(listener);
+  return () => meterListeners.delete(listener);
+}
+
+function postEq(s: SoundState) {
+  if (!eqPort) return;
+  const config: EqConfig = { bands: s.bands, preamp: effectivePreamp(s), bypass: s.bypass, solo, character: s.character };
+  eqPort.postMessage(config);
+}
 
 // ---- the graph ----
 
 let analyser: AnalyserNode | null = null;
-/** The output's spectrum, once the player routes through Web Audio (after the first play). */
+let analyserPost: AnalyserNode | null = null;
+/** The music's spectrum before Sound, once the player routes through Web Audio (after the first play). */
 export const soundAnalyser = () => analyser;
+/** After the equaliser. */
+export const soundAnalyserPost = () => analyserPost;
 
 function softClipCurve(f: (x: number) => number): Float32Array<ArrayBuffer> {
   const curve = new Float32Array(1025);
@@ -200,17 +293,32 @@ export function attachSound(ctx: AudioContext, input: AudioNode): void {
       .connect(merge, 0, to);
   }
 
-  // Equaliser: shelves at the ends, bells between, then the make-up gain.
-  const eq = BANDS_HZ.map(
-    (frequency, i) =>
-      new BiquadFilterNode(ctx, {
-        type: i === 0 ? 'lowshelf' : i === BANDS_HZ.length - 1 ? 'highshelf' : 'peaking',
-        frequency,
-        Q: 1.2,
-      }),
-  );
+  // Equaliser: the parametric EQ worklet (playback/eq). Until its module loads, the signal passes straight through.
+  const eqIn = g();
   const makeup = g();
-  eq.reduce<AudioNode>((prev, node) => prev.connect(node), merge).connect(makeup);
+  eqIn.connect(makeup);
+  merge.connect(eqIn);
+  void ctx.audioWorklet
+    ?.addModule(eqWorkletUrl)
+    .then(() => {
+      const node = new AudioWorkletNode(ctx, 'avyra-eq', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        channelCount: 2,
+        channelCountMode: 'explicit',
+        channelInterpretation: 'speakers',
+      });
+      node.port.onmessage = (e: MessageEvent<EqMeter>) => {
+        meter = e.data;
+        meterListeners.forEach((l) => l(e.data));
+      };
+      eqPort = node.port;
+      postEq(useSound.getState());
+      eqIn.disconnect();
+      eqIn.connect(node).connect(makeup);
+    })
+    .catch((error: unknown) => console.warn('[sound] equaliser unavailable', error));
 
   // Clarity: the highs, saturated and mixed back in.
   const clarityMix = g(0);
@@ -248,6 +356,8 @@ export function attachSound(ctx: AudioContext, input: AudioNode): void {
 
   analyser = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.8 });
   input.connect(analyser);
+  analyserPost = new AnalyserNode(ctx, { fftSize: 4096, smoothingTimeConstant: 0.8 });
+  makeup.connect(analyserPost);
 
   let routedOn: boolean | null = null;
   let lastClarity = -1;
@@ -273,8 +383,7 @@ export function attachSound(ctx: AudioContext, input: AudioNode): void {
     ramp(xl.gain, crossfeed);
     ramp(xr.gain, crossfeed);
 
-    eq.forEach((node, i) => ramp(node.gain, s.bands[i] ?? 0));
-    ramp(makeup.gain, 10 ** (eqMakeupDb(s.bands) / 20));
+    postEq(s);
 
     const clarity = s.clarity / EFFECT_MAX;
     if (clarity !== lastClarity) {

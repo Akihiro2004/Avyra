@@ -15,11 +15,19 @@ import { app, dialog, net, type WebContents } from 'electron';
 declare const __UPDATE_API_URL__: string;
 
 const API_URL = __UPDATE_API_URL__ || 'https://api.github.com/repos/Akihiro2004/Avyra/releases/latest';
+/**
+ * The recent releases, not just "latest": a release only counts for this app
+ * once it carries a Windows installer, so a phone-only release (or one whose
+ * installer isn't uploaded yet) must not hide an older one that has it.
+ */
+export const listUrl = (url: string) => url.replace(/\/releases\/latest\/?$/, '/releases?per_page=20');
 const FIRST_CHECK_MS = 5_000;
-const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+const CHECK_EVERY_MS = 60 * 60 * 1000;
 
 interface Release {
   tag_name?: string;
+  draft?: boolean;
+  prerelease?: boolean;
   html_url?: string;
   assets?: { name?: string; browser_download_url?: string; digest?: string | null; size?: number }[];
 }
@@ -106,6 +114,17 @@ export function pickInstaller(release: Release, current: string): Installer | nu
     pageUrl: release.html_url ?? '',
     size: asset.size ?? 0,
   };
+}
+
+/** The newest published release that is newer than [current] and carries an installer; null otherwise. */
+export function newestInstaller(releases: Release | Release[], current: string): Installer | null {
+  let best: Installer | null = null;
+  for (const release of Array.isArray(releases) ? releases : [releases]) {
+    if (release.draft || release.prerelease) continue;
+    const installer = pickInstaller(release, current);
+    if (installer && (!best || isNewer(installer.version, best.version))) best = installer;
+  }
+  return best;
 }
 
 const updateDir = () => join(app.getPath('temp'), 'avyra-update');
@@ -203,9 +222,11 @@ export async function checkForUpdates(dialogs = false): Promise<UpdateState> {
       return updateState();
     }
     setState({ status: 'checking', error: null, progress: null });
-    const response = await net.fetch(API_URL, { headers: { Accept: 'application/vnd.github+json' } });
+    const response = await net.fetch(listUrl(API_URL), {
+      headers: { Accept: 'application/vnd.github+json', 'Cache-Control': 'no-cache' },
+    });
     if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status}`);
-    const installer = pickInstaller((await response.json()) as Release, app.getVersion());
+    const installer = newestInstaller((await response.json()) as Release | Release[], app.getVersion());
     if (!installer) {
       setState({ status: 'latest', checkedAt: Date.now() });
       if (dialogs) await dialog.showMessageBox({ type: 'info', message: `Avyra ${app.getVersion()} is the latest version.` });
@@ -227,7 +248,7 @@ export async function checkForUpdates(dialogs = false): Promise<UpdateState> {
   return updateState();
 }
 
-/** Checks shortly after launch and then every few hours; a ready update installs on quit. */
+/** Checks shortly after launch, then every hour (and whenever asked); a ready update installs on quit. */
 export function startUpdater(contents: () => WebContents | null): void {
   page = contents;
   if (!updateState().supported) return;

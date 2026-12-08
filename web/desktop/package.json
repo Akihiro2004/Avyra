@@ -1,7 +1,7 @@
 {
   "name": "@avyra/desktop",
   "private": true,
-  "version": "1.1.8",
+  "version": "1.1.9",
   "description": "Avyra for Windows, macOS and Linux",
   "author": "Avyra contributors",
   "homepage": "https://github.com/Akihiro2004/Avyra",

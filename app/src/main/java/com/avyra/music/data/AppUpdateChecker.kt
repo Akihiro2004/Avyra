@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import com.avyra.music.BuildConfig
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +19,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -29,8 +33,12 @@ import java.security.MessageDigest
 
 /**
  * Avyra ships as a sideloaded APK rather than through a store, so nothing
- * pushes an update notice on its own — this polls a "latest release" feed once
- * per launch and compares its tag against the running build.
+ * pushes an update notice on its own — this reads the recent releases each
+ * time the app comes to the front (and on every manual check) and offers the
+ * newest one that is newer than the running build *and carries this build's
+ * own APK*. The phone, TV and desktop apps share one release feed: a release
+ * with only the desktop installer, or whose APK isn't uploaded yet, is not an
+ * update here, and shows up as one the moment the APK is added to it.
  *
  * The update itself is also handled here: the release's `.apk` asset is
  * downloaded into the app's cache and handed to the system package installer,
@@ -132,8 +140,16 @@ object AppUpdateChecker {
      * and right here.
      */
     suspend fun check() {
+        val now = SystemClock.elapsedRealtime()
+        // Coming back to the app twice in a minute is one check: GitHub allows 60 an hour per address.
+        if (lastAutoCheck != 0L && now - lastAutoCheck < AUTO_CHECK_GAP_MS) return
+        lastAutoCheck = now
         fetchLatest()
     }
+
+    @Volatile
+    private var lastAutoCheck = 0L
+    private const val AUTO_CHECK_GAP_MS = 60_000L
 
     /**
      * The same lookup, reported.
@@ -158,27 +174,27 @@ object AppUpdateChecker {
         val endpoint = BuildConfig.UPDATE_API_URL.takeIf { it.isNotBlank() }
             ?: return@withContext CheckState.NotConfigured
         runCatching {
-            val request = Request.Builder().url(endpoint).build()
+            val request = Request.Builder()
+                .url(listUrl(endpoint))
+                .header("Accept", "application/vnd.github+json")
+                .header("Cache-Control", "no-cache")
+                .build()
             val body = Http.client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code}") else response.body?.string()
             } ?: error("Empty response")
-            val release = json.parseToJsonElement(body) as? JsonObject ?: error("Malformed release")
-            val tag = release["tag_name"]?.jsonPrimitive?.contentOrNull ?: error("Release has no tag")
-            val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: error("Release has no page")
-            val asset = selectUpdateApk(release, Build.SUPPORTED_ABIS.toList(), BuildConfig.UPDATE_APK_PREFIX)
-            val notes = release["body"]?.jsonPrimitive?.contentOrNull
-            val latest = tag.removePrefix("v")
-            if (isNewer(latest, BuildConfig.VERSION_NAME)) {
-                _available.value = UpdateInfo(
-                    version = latest,
-                    releaseUrl = url,
-                    apkUrl = asset?.url,
-                    apkSha256 = asset?.sha256,
-                    apkSize = asset?.size,
-                    notes = notes,
-                )
-                CheckState.Found(latest)
+            val update = newestUpdate(
+                json.parseToJsonElement(body),
+                Build.SUPPORTED_ABIS.toList(),
+                BuildConfig.UPDATE_APK_PREFIX,
+                BuildConfig.VERSION_NAME,
+            )
+            if (update != null) {
+                _available.value = update
+                CheckState.Found(update.version)
             } else {
+                // Nothing for this app (an APK taken back down included): back to up to date,
+                // unless that APK is mid-download.
+                if (job?.isActive != true) _available.value = null
                 CheckState.UpToDate
             }
         }.getOrElse { CheckState.Failed(it.message ?: "Couldn’t reach the release feed") }
@@ -192,6 +208,43 @@ object AppUpdateChecker {
      */
     suspend fun clearCache(context: Context) = withContext(Dispatchers.IO) {
         File(context.cacheDir, CACHE_SUBDIR).listFiles()?.forEach { it.delete() }
+    }
+
+    /**
+     * `…/releases/latest` names one release, which may be another app's (a
+     * desktop-only release) and would hide an older one that has this app's
+     * APK, so the recent list is read instead. Any other endpoint is used as given.
+     */
+    internal fun listUrl(endpoint: String): String =
+        endpoint.replace(Regex("/releases/latest/?$"), "/releases?per_page=20")
+
+    /**
+     * The newest published release that is newer than [current] and carries an
+     * APK for this build ([selectUpdateApk]); null when there is none. [feed] is
+     * GitHub's release list, or one release object from a custom endpoint.
+     */
+    internal fun newestUpdate(feed: JsonElement, abis: List<String>, prefix: String, current: String): UpdateInfo? {
+        val releases = when (feed) {
+            is JsonArray -> feed.mapNotNull { it as? JsonObject }
+            is JsonObject -> listOf(feed)
+            else -> error("Malformed release feed")
+        }
+        fun JsonObject.text(key: String) = this[key]?.jsonPrimitive?.contentOrNull
+        fun JsonObject.flag(key: String) = this[key]?.jsonPrimitive?.booleanOrNull == true
+        return releases.mapNotNull { release ->
+            if (release.flag("draft") || release.flag("prerelease")) return@mapNotNull null
+            val version = release.text("tag_name")?.removePrefix("v") ?: return@mapNotNull null
+            if (!isNewer(version, current)) return@mapNotNull null
+            val asset = selectUpdateApk(release, abis, prefix) ?: return@mapNotNull null
+            UpdateInfo(
+                version = version,
+                releaseUrl = release.text("html_url") ?: return@mapNotNull null,
+                apkUrl = asset.url,
+                apkSha256 = asset.sha256,
+                apkSize = asset.size,
+                notes = release.text("body"),
+            )
+        }.reduceOrNull { best, next -> if (isNewer(next.version, best.version)) next else best }
     }
 
     /**
@@ -512,7 +565,7 @@ object AppUpdateChecker {
      * itself "1.0.8-dev", and read as-is its last part is not a number, so the
      * build compared as 1.0.0 and was offered every release as an update.
      */
-    private fun isNewer(latest: String, current: String): Boolean {
+    internal fun isNewer(latest: String, current: String): Boolean {
         val l = latest.substringBefore('-').split(".").map { it.toIntOrNull() ?: 0 }
         val c = current.substringBefore('-').split(".").map { it.toIntOrNull() ?: 0 }
         for (i in 0 until maxOf(l.size, c.size)) {

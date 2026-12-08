@@ -33,7 +33,7 @@ import {
   setCacheLimit,
 } from './downloads';
 import { libraryAddFolder, libraryGet, libraryRemoveFolder, libraryReveal, libraryScan } from './localLibrary';
-import { fileLyrics, importedLyrics, importLyrics, removeImportedLyrics } from './lyricsFiles';
+import { exportLyrics, fileLyrics, importedLyrics, importLyrics, removeImportedLyrics, saveImportedLyrics } from './lyricsFiles';
 import { configFlush, configGet, configSet } from './configStore';
 import { playbackFlush, playbackGet, playbackSaveNow, playbackSet } from './playbackStore';
 import { browserWindows, closeBrowserWindow, openBrowserWindow, openExternally, opensInApp } from './windows';
@@ -446,6 +446,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('avyra-lyrics:imported', (event, videoId: unknown) => (fromPage(event) ? importedLyrics(videoId) : null));
   ipcMain.handle('avyra-lyrics:import', (event, videoId: unknown) => (fromPage(event) ? importLyrics(mainWindow, videoId) : null));
   ipcMain.handle('avyra-lyrics:remove-imported', (event, videoId: unknown) => (fromPage(event) ? removeImportedLyrics(videoId) : false));
+  ipcMain.handle('avyra-lyrics:save', (event, videoId: unknown, text: unknown) => (fromPage(event) ? saveImportedLyrics(videoId, text) : false));
+  ipcMain.handle('avyra-lyrics:export', (event, videoId: unknown, text: unknown, name: unknown) =>
+    fromPage(event) ? exportLyrics(mainWindow, videoId, text, name) : false,
+  );
   ipcMain.handle('avyra-cache:put', (event, videoId: unknown, extension: unknown, bytes: unknown) =>
     fromPage(event) ? putCached(videoId, extension, bytes) : false,
   );

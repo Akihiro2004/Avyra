@@ -25,6 +25,7 @@ import { MiniPlayer } from './MiniPlayer';
 import { UpdateNotice } from './UpdateNotice';
 import { ContextMenuHost } from './ContextMenuHost';
 import { useMiniPlayer } from '@/state/miniPlayer';
+import { useLyricsEditor } from '@/state/lyricsEditor';
 import { AudioPipelineDialog } from './AudioPipelineDialog';
 import { SongInfoDialog } from './SongInfoDialog';
 import { Toaster } from '@/components/Toaster';
@@ -47,6 +48,19 @@ function FullScreenHost() {
     </Suspense>
   );
 }
+const LyricsEditor = lazy(() => import('./LyricsEditor'));
+
+/** The lyrics editor takes the whole window; its code only loads the first time it opens. */
+function LyricsEditorHost() {
+  const target = useLyricsEditor((s) => s.target);
+  if (!target) return null;
+  return (
+    <Suspense fallback={null}>
+      <LyricsEditor key={target.videoId} target={target} />
+    </Suspense>
+  );
+}
+
 export function AppShell() {
   useKeyboardShortcuts();
   useDiscordPresence();
@@ -182,6 +196,7 @@ export function AppShell() {
       </div>
       {banner}
 <FullScreenHost />
+      <LyricsEditorHost />
       <AudioPipelineDialog />
       <SongInfoDialog />
       <Toaster />

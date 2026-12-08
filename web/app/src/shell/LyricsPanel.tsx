@@ -1,6 +1,6 @@
 // Registers <am-lyrics>.
 import '@uimaxbai/am-lyrics/am-lyrics.js';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Languages, Minus, RotateCcw, Settings2, Speech, Timer } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Languages, Minus, PenLine, RotateCcw, Settings2, Speech, Timer } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { PillLoader } from '@/components/PillLoader';
 import { useCanvas } from '@/data/spotify/canvas';
@@ -18,12 +18,12 @@ import {
   useLyricsOffset,
   useLyricsOffsets,
 } from '@/lyrics/local';
-import { forgetLyrics, type AnySourceId, type LyricsResult, type SourceState } from '@/lyrics/repository';
-import { queryClient } from '@/lib/queryClient';
+import { type AnySourceId, type LyricsResult, type SourceState } from '@/lyrics/repository';
 import { toast } from '@/state/toast';
 import { enabledSources } from '@/lyrics/settings';
 import { sourceById, type LyricsSourceId } from '@/lyrics/sources';
-import { useLyrics, useLyricsUi } from '@/lyrics/useLyrics';
+import { relookupLyrics, useLyrics, useLyricsUi } from '@/lyrics/useLyrics';
+import { openLyricsEditor } from '@/state/lyricsEditor';
 import { useIsDarkTheme } from '@/lib/usePageTint';
 import { getAudio, getPlayhead, usePlayer } from '@/state/player';
 
@@ -518,11 +518,7 @@ function ProviderPicker({
     if (lyricsFiles && videoId) void lyricsFiles.imported(videoId).then((found) => setImported(!!found), () => setImported(false));
   };
   // Imported lyrics win the lookup, so a change sends it round again (and drops a hand-picked provider).
-  const relookup = () => {
-    forgetLyrics();
-    pick(videoId, null);
-    void queryClient.invalidateQueries({ queryKey: ['lyrics', videoId] });
-  };
+  const relookup = () => relookupLyrics(videoId);
   const importLyrics = async () => {
     if (!lyricsFiles || !videoId) return;
     const found = await lyricsFiles.import(videoId).catch(() => null);
@@ -639,6 +635,7 @@ function ProviderPicker({
               <MenuItem onSelect={() => (close(), void removeImported())}>Remove Imported Lyrics</MenuItem>
             )}
             <MenuItem onSelect={() => (close(), setSync(true))}>Adjust Sync…</MenuItem>
+            {videoId && <MenuItem onSelect={() => (close(), editLyrics(videoId))}>Edit Lyrics…</MenuItem>}
             <MenuItem onSelect={() => (close(), setSettings(true))}>Lyric Settings…</MenuItem>
           </Menu>
         )}
@@ -718,8 +715,23 @@ function SyncControl({ videoId, full, onClose }: { videoId: string; full: boolea
       >
         <RotateCcw size={15} />
       </button>
+      <span className="mx-0.5 h-5 w-px bg-white/15" aria-hidden="true" />
+      <button
+        type="button"
+        className={button}
+        title="Open the lyrics editor: sync line by line or word by word"
+        onClick={() => (onClose(), editLyrics(videoId))}
+      >
+        <PenLine size={15} /> Advanced
+      </button>
     </div>
   );
+}
+
+/** The lyrics editor, on the playing song (the panel only ever shows the playing song's lyrics). */
+function editLyrics(videoId: string) {
+  const now = usePlayer.getState().nowPlaying;
+  openLyricsEditor({ videoId, title: now?.videoId === videoId ? now.title : '', artist: now?.videoId === videoId ? now.artist : '' });
 }
 
 function PermissionNotice({ origins }: { origins: string[] }) {

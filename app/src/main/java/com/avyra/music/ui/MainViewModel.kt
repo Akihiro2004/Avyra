@@ -2,6 +2,9 @@ package com.avyra.music.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.avyra.music.R
 import com.avyra.music.auth.AuthStore
@@ -1613,6 +1616,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_library.value is UiState.Success) refresh(Feed.LIBRARY)
     }
 
+    private val checkUpdatesOnForeground = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) {
+            viewModelScope.launch { AppUpdateChecker.check() }
+        }
+    }
+
     init {
         startSearchPipeline()
         startSuggestPipeline()
@@ -1673,8 +1682,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // A leftover APK only means "Install Now" for the session that
             // downloaded it — see AppUpdateChecker.clearCache.
             AppUpdateChecker.clearCache(getApplication())
-            AppUpdateChecker.check()
         }
+        // Every launch and every return to the app looks again, so an APK added to a
+        // release later is offered without restarting (AppUpdateChecker.check).
+        ProcessLifecycleOwner.get().lifecycle.addObserver(checkUpdatesOnForeground)
+    }
+
+    override fun onCleared() {
+        ProcessLifecycleOwner.get().lifecycle.removeObserver(checkUpdatesOnForeground)
+        super.onCleared()
     }
 
     /**

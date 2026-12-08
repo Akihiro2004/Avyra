@@ -1,4 +1,4 @@
-import { dialog, type BrowserWindow } from 'electron';
+import { app, dialog, type BrowserWindow } from 'electron';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
@@ -125,7 +125,7 @@ export async function importLyrics(window: BrowserWindow | null, videoId: unknow
     title: 'Import lyrics',
     properties: ['openFile' as const],
     filters: [
-      { name: 'Lyrics', extensions: ['lrc', 'txt', 'ttml', 'xml'] },
+      { name: 'Lyrics', extensions: ['lrc', 'txt', 'srt', 'ttml', 'xml'] },
       { name: 'All files', extensions: ['*'] },
     ],
   };
@@ -138,6 +138,31 @@ export async function importLyrics(window: BrowserWindow | null, videoId: unknow
   if (!text) return null;
   writeFileSync(importedPath(videoId), text, 'utf8');
   return { text, from: 'imported' };
+}
+
+const isText = (text: unknown): text is string => typeof text === 'string' && !!text.trim() && Buffer.byteLength(text) <= MAX_BYTES;
+
+/** The lyrics editor's Save: these lyrics become [videoId]'s imported ones. */
+export function saveImportedLyrics(videoId: unknown, text: unknown): boolean {
+  if (typeof videoId !== 'string' || !videoId || !isText(text)) return false;
+  writeFileSync(importedPath(videoId), text, 'utf8');
+  return true;
+}
+
+/**
+ * The lyrics editor's Export: an .lrc wherever the listener picks. A Local Music
+ * song offers its sidecar (song.mp3 → song.lrc), which is what foobar2000 reads.
+ */
+export async function exportLyrics(window: BrowserWindow | null, videoId: unknown, text: unknown, name: unknown): Promise<boolean> {
+  if (!isText(text)) return false;
+  const audio = typeof videoId === 'string' ? libraryFile(videoId) : null;
+  const safe = (typeof name === 'string' ? name : '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 120) || 'lyrics';
+  const defaultPath = audio ? join(dirname(audio), `${basename(audio, extname(audio))}.lrc`) : join(app.getPath('documents'), `${safe}.lrc`);
+  const options = { title: 'Export lyrics', defaultPath, filters: [{ name: 'LRC lyrics', extensions: ['lrc'] }, { name: 'Text', extensions: ['txt'] }] };
+  const picked = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
+  if (picked.canceled || !picked.filePath) return false;
+  writeFileSync(picked.filePath, text, 'utf8');
+  return true;
 }
 
 export function removeImportedLyrics(videoId: unknown): boolean {

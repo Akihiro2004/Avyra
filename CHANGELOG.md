@@ -2,6 +2,45 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.9
+
+A full Lyrics Editor and a professional parametric equaliser for the desktop app, and updates that only reach the devices they're for.
+
+### Added
+
+- Lyrics Editor on desktop, for songs the Earlier/Later sync can't fix. Open it with **Advanced** in the Sync control, or **Edit Lyrics…** in the lyrics provider menu. It takes the whole window and starts from the lyrics you're seeing, with your sync offset already applied.
+  - Lines: tap Space as each line starts. Backspace takes the last tap back, Alt+←/→ nudges a line by 50 ms (add Shift to move it and every line after it), and Enter plays from the selected line.
+  - Words: tap Space as each word starts, and Shift+Space where the singing stops. This saves word-by-word lyrics in enhanced LRC.
+  - Text: edit the LRC directly, or paste plain lyrics to sync them.
+  - Translation lines in the ESLyric style (a second line on the same timestamp) move with the line above them. Press T to make a line one.
+  - Play at 0.5×, 0.75× or 1× speed, and set a tap delay to make up for your reaction time. Undo and redo work.
+  - Save makes the lyrics this song's imported lyrics. Export .lrc saves a file; for Local Music it suggests `song.lrc` next to the song, where foobar2000 looks.
+  - Opens LRC, enhanced LRC, SRT, TTML, QRC/YRC and plain text.
+- `.srt` caption files can be imported as lyrics.
+- Pro parametric equaliser in Sound settings, in place of the 10-band graphic one. Your old settings and profiles carry over.
+  - Up to 24 bands: bell, low/high shelf, low/high cut (6–48 dB/oct), notch and band-pass. Drag them on the graph, scroll to change width, or type exact values.
+  - Each band can work on both channels, left, right, mid or side, and can be dynamic: it moves only when that range gets loud, for de-essing or taming boomy bass.
+  - Analog-matched filters keep high bands the right shape up to 20 kHz. Classic Digital is still there if you prefer it.
+  - Solo a band to hear what it touches, compare two settings with A/B, bypass, and let Auto preamp stop the boost from clipping. Live in/out meters and a before/after spectrum.
+  - Import and export Equalizer APO / AutoEQ `ParametricEQ.txt`, so headphone corrections from AutoEQ work as they are. Save your own presets.
+
+### Changed
+
+- Update notices only appear on the devices a release is for. The phone, TV and desktop apps each offer a new version only once that release carries their own installer, so a desktop-only release no longer tells phones to update, and adding the phone APK to a release later offers it then.
+- The phone and TV look for updates each time you open Avyra or come back to it, not only at a cold start. The desktop app looks at launch and then every hour. Check for Updates always looks right away.
+
+### Fixed
+
+- Phone: opening Integrations from your profile slides in like any deeper page, instead of sliding back out. Spotify and Discord, opened from Integrations, now slide in too.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.9.exe`. Avyra 1.1.8 for Windows updates itself from Settings → Updates.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.9-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.8
 
 Right-click menus, a mini player and a tray icon for the desktop app, and lyrics from your own files everywhere.

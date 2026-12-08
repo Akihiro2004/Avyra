@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { eqMakeupDb, matchPreset, matchProfile, SOUND_PROFILES } from './sound';
+import { cloneBands } from './eq/model';
+import { matchPreset, matchProfile, SOUND_PROFILES } from './sound';
 
 describe('sound', () => {
   it('names a profile only while every setting matches it', () => {
-    const party = { ...SOUND_PROFILES.Party!, bands: [...SOUND_PROFILES.Party!.bands] };
-    expect(matchProfile(party)).toBe('Party');
-    expect(matchProfile({ ...party, bass: 4 })).toBeNull();
-    expect(matchPreset(party.bands)).toBe('Electronic');
-  });
-
-  it('takes back half of the biggest boost', () => {
-    expect(eqMakeupDb([6, 0, -3])).toBe(-3);
-    expect(eqMakeupDb([-6, -2])).toBe(-0);
+    const party = SOUND_PROFILES.Party!();
+    const tuned = { ...party, bands: cloneBands(party.bands) };
+    expect(matchProfile(tuned)).toBe('Party');
+    expect(matchProfile({ ...tuned, bass: 4 })).toBeNull();
+    expect(matchPreset(tuned.bands)).toBe('Electronic');
+    expect(matchProfile({ ...tuned, bands: tuned.bands.map((b, i) => (i ? b : { ...b, gain: b.gain + 1 })) })).toBeNull();
   });
 });

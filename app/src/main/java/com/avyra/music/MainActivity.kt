@@ -3063,6 +3063,9 @@ private fun AvyraApp(
                 .snapshotBackdropSource(pageBackdrop, floor = MaterialTheme.colorScheme.background),
         ) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
+                // The z the last pushed page arrived with (see the transition below). Not
+                // state: the transition only reads and writes it, nothing redraws on it.
+                val pageZ = remember { FloatArray(1) }
                 AnimatedContent(
                     // Whatever is on top of the back stack — see [AppNavigator].
                     targetState = when {
@@ -3101,14 +3104,24 @@ private fun AvyraApp(
                             (this as? AppDestination.Route)?.entry?.route is AppRoute.LibraryShowAll
                         val libraryShowAllSwap = (initial.isShowAll() && target == libraryTab) ||
                             (target.isShowAll() && initial == libraryTab)
-                        val from = settingsDepth(initial)
-                        val to = settingsDepth(target)
+                        val settingsMove = (isSettingsPage(initial) || isSettingsPage(target)) &&
+                            initial.key != target.key
                         when {
                             tabSwap || libraryShowAllSwap ->
                                 EnterTransition.None togetherWith ExitTransition.None
-                            // Avyra: into or out of Settings is a push, not a dissolve.
-                            to != from -> {
-                                val deeper = to > from
+                            // Avyra: moving within, into or out of Settings is a push, not a dissolve.
+                            settingsMove -> {
+                                // Deeper means later on the back stack, wherever the page
+                                // was opened from — see [stackOrder].
+                                val deeper = if (initial is AppDestination.Release || target is AppDestination.Release) {
+                                    initial !is AppDestination.Release
+                                } else {
+                                    target.stackOrder() > initial.stackOrder()
+                                }
+                                // Going deeper the new page is above and slides over; coming
+                                // back the old one is still above and slides off. Each page
+                                // keeps the z it arrived with, so one step up or down is enough.
+                                pageZ[0] += if (deeper) 1f else -1f
                                 // Fully qualified: the `tween` in scope here is
                                 // this file's own Float-only convenience below.
                                 val slide = androidx.compose.animation.core.tween<IntOffset>(
@@ -3133,11 +3146,8 @@ private fun AvyraApp(
                                 } else {
                                     slideOutHorizontally(slide) { it }
                                 }
-                                // Z is the depth itself: going deeper the new page is
-                                // above and slides over, coming back the old one is
-                                // still above and slides off.
                                 (enter togetherWith exit).apply {
-                                    targetContentZIndex = to.toFloat()
+                                    targetContentZIndex = pageZ[0]
                                 }
                             }
                             else -> fadeIn(tween(180)) togetherWith fadeOut(tween(180))
@@ -6792,20 +6802,28 @@ private suspend fun LazyListState.scrollToTopEased() {
 private fun Float?.orZero(): Float = this ?: 0f
 
 /**
- * How deep in the Settings stack a page sits, and the whole basis of the push.
- *
- * Settings is somewhere you go, and the way back out is the way you came in. A
- * fade says neither, so opening Settings and closing it look identical. Depth 0
- * is everything that is not Settings; those keep their fade.
+ * The pages that move with a push. Settings is somewhere you go, and the way
+ * back out is the way you came in. A fade says neither, so opening Settings and
+ * closing it would look identical. Everything else keeps its fade.
  */
-private fun settingsDepth(destination: AppDestination): Int =
+private fun isSettingsPage(destination: AppDestination): Boolean =
     when ((destination as? AppDestination.Route)?.entry?.route) {
-        AppRoute.Settings -> 1
-        is AppRoute.SettingsSection, AppRoute.AccountScrobbling, AppRoute.Equalizer, AppRoute.Sources,
-        AppRoute.ListenTogether, AppRoute.DriveBackup, AppRoute.Discord -> 2
-        is AppRoute.SettingsChoice, AppRoute.EqualizerPresets, AppRoute.DriveDevices, AppRoute.Accounts -> 3
-        else -> 0
+        AppRoute.Settings, is AppRoute.SettingsSection, is AppRoute.SettingsChoice,
+        AppRoute.Accounts, AppRoute.AccountScrobbling, AppRoute.Spotify, AppRoute.Discord,
+        AppRoute.Equalizer, AppRoute.EqualizerPresets, AppRoute.Sources, AppRoute.ListenTogether,
+        AppRoute.DriveBackup, AppRoute.DriveDevices -> true
+        else -> false
     }
+
+/**
+ * Where a page sits on the back stack, which is what "deeper" means: every push
+ * gets a higher entry id than the page it covers, and back returns to a lower
+ * one. Reading it from the stack rather than from a fixed rank per page keeps
+ * the direction right when a page moves (Integrations now opens from the
+ * profile page, Spotify and Discord from Integrations). The tabs sit under
+ * every page.
+ */
+private fun AppDestination.stackOrder(): Long = (this as? AppDestination.Route)?.entry?.id ?: Long.MIN_VALUE
 
 /**
  * Long enough to read as travel, short enough not to be a wait.

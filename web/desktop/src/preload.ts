@@ -63,6 +63,8 @@ contextBridge.exposeInMainWorld('avyraDesktop', {
     imported: (videoId: string) => ipcRenderer.invoke('avyra-lyrics:imported', videoId),
     import: (videoId: string) => ipcRenderer.invoke('avyra-lyrics:import', videoId),
     removeImported: (videoId: string) => ipcRenderer.invoke('avyra-lyrics:remove-imported', videoId),
+    save: (videoId: string, text: string) => ipcRenderer.invoke('avyra-lyrics:save', videoId, text),
+    export: (videoId: string, text: string, name: string) => ipcRenderer.invoke('avyra-lyrics:export', videoId, text, name),
   },
   cache: {
     put: (videoId: string, extension: string, bytes: Uint8Array) => ipcRenderer.invoke('avyra-cache:put', videoId, extension, bytes),
