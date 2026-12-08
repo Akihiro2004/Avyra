@@ -260,14 +260,24 @@ export async function setTrackDisliked(videoId: string, disliked: boolean): Prom
   await yt.actions.execute(disliked ? '/like/dislike' : '/like/removelike', { target: { videoId }, client: 'YTMUSIC' });
 }
 
-/** Takes one entry out of an editable playlist, by the entry id its row's menu named. */
-export async function removeFromPlaylist(playlistId: string, videoId: string, setVideoId: string): Promise<void> {
+/** One edit_playlist request per 50 actions: YouTube takes a list, but not an unlimited one. */
+async function editPlaylist(playlistId: string, actions: Record<string, string>[]): Promise<void> {
   const yt = await getSignedInnertube();
-  await yt.actions.execute('/browse/edit_playlist', {
-    playlistId: playlistId.replace(/^VL/, ''),
-    actions: [{ action: 'ACTION_REMOVE_VIDEO', setVideoId, removedVideoId: videoId }],
-    client: 'YTMUSIC',
-  });
+  for (let i = 0; i < actions.length; i += 50) {
+    await yt.actions.execute('/browse/edit_playlist', {
+      playlistId: playlistId.replace(/^VL/, ''),
+      actions: actions.slice(i, i + 50),
+      client: 'YTMUSIC',
+    });
+  }
+}
+
+/** Takes entries out of an editable playlist, by the entry ids their rows' menus named. */
+export async function removeFromPlaylist(playlistId: string, entries: { videoId: string; setVideoId: string }[]): Promise<void> {
+  await editPlaylist(
+    playlistId,
+    entries.map(({ videoId, setVideoId }) => ({ action: 'ACTION_REMOVE_VIDEO', setVideoId, removedVideoId: videoId })),
+  );
 }
 
 /** Removes a row from the account's listening history (its menu's feedback token). */
@@ -306,13 +316,12 @@ export async function fetchPlaylistOptions(videoId: string): Promise<PlaylistOpt
     .filter((option) => option.playlistId && option.playlistId !== LIKED_MUSIC_PLAYLIST && option.title);
 }
 
-export async function addToPlaylist(playlistId: string, videoId: string): Promise<void> {
-  const yt = await getSignedInnertube();
-  await yt.actions.execute('/browse/edit_playlist', {
-    playlistId: playlistId.replace(/^VL/, ''),
-    actions: [{ action: 'ACTION_ADD_VIDEO', addedVideoId: videoId, dedupeOption: 'DEDUPE_OPTION_SKIP' }],
-    client: 'YTMUSIC',
-  });
+/** Adds songs to a playlist, skipping any it already holds. */
+export async function addToPlaylist(playlistId: string, videoIds: string[]): Promise<void> {
+  await editPlaylist(
+    playlistId,
+    videoIds.map((addedVideoId) => ({ action: 'ACTION_ADD_VIDEO', addedVideoId, dedupeOption: 'DEDUPE_OPTION_SKIP' })),
+  );
 }
 
 /**

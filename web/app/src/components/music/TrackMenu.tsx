@@ -115,7 +115,7 @@ function PlaylistChoices({ videoId, onDone, onBack }: { videoId: string; onDone:
           key={option.playlistId}
           onSelect={() => {
             add.mutate(
-              { playlistId: option.playlistId, videoId },
+              { playlistId: option.playlistId, videoIds: [videoId] },
               {
                 onSuccess: () => toast(`Added to ${option.title}`),
                 onError: () => toast(`Couldn’t add to ${option.title}`),
@@ -475,7 +475,7 @@ export function TrackMenuItems({
               onSelect={() => {
                 onClose();
                 removeFromPlaylist.mutate(
-                  { playlistId: removal.playlistId, videoId: track.videoId, setVideoId: removal.setVideoId },
+                  { playlistId: removal.playlistId, entries: [{ videoId: track.videoId, setVideoId: removal.setVideoId }] },
                   {
                     onSuccess: () => toast('Removed from playlist'),
                     onError: () => toast('Couldn’t remove it from the playlist'),

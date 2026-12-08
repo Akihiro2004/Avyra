@@ -491,6 +491,17 @@
     scrollbar-width: none;
   }
 
+  /*
+   * The desktop window's drag strip (AppShell) lies over the top of every page.
+   * Anything you can click or type in carves itself out of it, so the strip
+   * only grabs the empty space around the search box, buttons and cards.
+   */
+  :where(button, a[href], input, textarea, select, label, summary, [contenteditable='true'],
+    [role='button'], [role='link'], [role='tab'], [role='switch'], [role='slider'], [role='checkbox'],
+    [role='menu'], [role='menuitem'], [role='option'], [role='dialog'], [role='alertdialog'], [role='toolbar']) {
+    -webkit-app-region: no-drag;
+  }
+
   *::-webkit-scrollbar {
     display: none;
   }

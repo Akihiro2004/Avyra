@@ -13,6 +13,7 @@ import { AlbumIcon, ArtistIcon, DownloadIcon, PlayLastIcon, PlayNextIcon, RadioI
 import { Menu, MenuHeader, MenuItem, MenuSeparator, type MenuPlacement } from '@/components/Menu';
 import { hrefFor } from '@/components/music/links';
 import { playList, shuffleList, type ListContext } from '@/components/music/play';
+import { TracksMenuItems } from '@/components/music/BulkTrackMenu';
 import { TrackMenuItems } from '@/components/music/TrackMenu';
 import { fetchPlaylist } from '@/data/music/api';
 import { albumQuery, artistQuery } from '@/data/music/queries';
@@ -206,6 +207,9 @@ export function ContextMenuHost() {
         }
       />
     );
+  } else if (target.kind === 'tracks') {
+    label = `${target.tracks.length} songs`;
+    body = <TracksMenuItems tracks={target.tracks} source={target.source} onClose={closeContextMenu} />;
   } else {
     label = target.item.title;
     body = <ItemMenuItems item={target.item} onClose={closeContextMenu} />;

@@ -251,6 +251,8 @@ import com.avyra.music.download.DownloadTarget
 import com.avyra.music.download.Downloads
 import com.avyra.music.ui.components.BrowseActionsMenu
 import com.avyra.music.ui.components.BrowseTarget
+import com.avyra.music.ui.components.SongBulkAction
+import com.avyra.music.ui.components.SongSelectionState
 import com.avyra.music.ui.components.ConfirmationAlert
 import com.avyra.music.ui.components.InfoAlert
 import com.avyra.music.ui.components.DownloadManagerPage
@@ -722,6 +724,8 @@ private fun AvyraApp(
     var showSpotifyLogin by remember { mutableStateOf(false) }
     var discordDialog by remember { mutableStateOf<DiscordDialog?>(null) }
     var songActions by remember { mutableStateOf<Song?>(null) }
+    // Each detail page's multi-selection, by browse id, so the song menu's Select tile can start it.
+    val songSelections = remember { HashMap<String, SongSelectionState>() }
     /** The open track menu was asked for by the player's sleep timer shortcut. */
     var menuOnSleepTimer by remember { mutableStateOf(false) }
     LaunchedEffect(songActions) { if (songActions == null) menuOnSleepTimer = false }
@@ -3621,6 +3625,65 @@ private fun AvyraApp(
                                 // search button; one fading out keeps its list whole.
                                 searching = detailSearching && page.browseId == detail?.browseId,
                                 onSearchingChange = { detailSearching = it },
+                                selection = songSelections.getOrPut(page.browseId) { SongSelectionState() },
+                                selectionActions = buildList {
+                                    add(SongBulkAction.PLAY_NEXT)
+                                    add(SongBulkAction.QUEUE)
+                                    if (signedIn) {
+                                        add(SongBulkAction.PLAYLIST)
+                                        add(SongBulkAction.LIKE)
+                                    }
+                                    add(SongBulkAction.DOWNLOAD)
+                                    if (viewModel.editablePlaylist(page.browseId) != null ||
+                                        OfflinePlaylists.isOfflinePlaylist(page.browseId) ||
+                                        localPlaylists.any { it.browseId == page.browseId }
+                                    ) {
+                                        add(SongBulkAction.REMOVE)
+                                    }
+                                },
+                                onSelectionAction = { picked, action ->
+                                    val songs = picked.map(withAlbum)
+                                    val id = page.browseId
+                                    when (action) {
+                                        SongBulkAction.PLAY_NEXT -> queueSongs(songs, true)
+                                        SongBulkAction.QUEUE -> queueSongs(songs, false)
+                                        SongBulkAction.PLAYLIST -> {
+                                            viewModel.loadPlaylists()
+                                            albumPlaylistTarget = BrowseTarget(
+                                                browseId = null,
+                                                title = context.resources.getQuantityString(R.plurals.song_count_plural, songs.size, songs.size),
+                                                subtitle = "",
+                                                songs = songs,
+                                            )
+                                        }
+                                        SongBulkAction.LIKE -> {
+                                            // All liked already: the button takes them back; otherwise it likes the rest.
+                                            val allLiked = songs.all { likeStatusOf(it) == LikeStatus.LIKE }
+                                            songs.filter { allLiked || likeStatusOf(it) != LikeStatus.LIKE }
+                                                .distinctBy { it.localUri ?: it.videoId }
+                                                .forEach(toggleLikeOf)
+                                        }
+                                        SongBulkAction.DOWNLOAD ->
+                                            startDownload(songs.filter { it.localUri == null }.distinctBy { it.videoId }, null)
+                                        SongBulkAction.REMOVE -> when {
+                                            viewModel.editablePlaylist(id) != null ->
+                                                viewModel.removeFromPlaylist(id, songs) { removed ->
+                                                    showQueueNotice(
+                                                        if (removed > 0) {
+                                                            context.resources.getQuantityString(R.plurals.songs_removed_from_playlist, removed, removed)
+                                                        } else {
+                                                            context.getString(R.string.failed)
+                                                        },
+                                                    )
+                                                }
+                                            OfflinePlaylists.isOfflinePlaylist(id) -> songs.forEach { OfflinePlaylists.remove(id, it) }
+                                            else -> {
+                                                songs.forEach { com.avyra.music.data.spotify.LocalPlaylistStore.removeSong(id, it) }
+                                                viewModel.reloadLocalDetail(id)
+                                            }
+                                        }
+                                    }
+                                },
                                 onArtistClick = { id, name ->
                                     viewModel.openDetail(id, name, "Artist", null, BrowseType.ARTIST)
                                 },
@@ -4784,9 +4847,18 @@ private fun AvyraApp(
                 value = song.localUri == null &&
                     withContext(Dispatchers.IO) { AudioCache.holds(song.videoId) }
             }
+            val selectionHere = detail?.browseId
+                ?.let { songSelections[it] }
+                ?.takeIf { !fromPlayer && !fromQueue && it.enabled }
             SongActionsMenu(
                 song = song,
                 fromQueue = fromQueue,
+                onSelect = selectionHere?.let { picking ->
+                    {
+                        picking.select(song)
+                        songActions = null
+                    }
+                },
                 signedIn = signedIn,
                 likeStatus = likeStatusOf(song),
                 onPlayNext = { playNext(song); songActions = null },

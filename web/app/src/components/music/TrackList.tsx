@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { PauseIcon, PlayIcon } from '@/components/icons/Transport';
 import type { ArtistRef, Track } from '@/data/music/types';
@@ -12,6 +12,15 @@ import { isTrackRowCurrent } from './nowPlayingMatch';
 import { PlayingIndicator } from './PlayingIndicator';
 import { TrackMenu } from './TrackMenu';
 import { openContextMenu } from '@/state/contextMenu';
+import {
+  clearTrackSelection,
+  clickRow,
+  selectAllRows,
+  selectedTracks,
+  syncSelection,
+  useTrackSelection,
+  type ListRef,
+} from '@/state/trackSelection';
 
 type Variant = 'album' | 'playlist';
 
@@ -51,6 +60,9 @@ const link = 'text-inherit hover:underline group-data-current/row:text-primary';
 const row = [
   'group/row relative grid items-center bg-transparent [contain:layout_style] hover:bg-tracklist-hover data-unavailable:cursor-default',
   'data-current:bg-[color-mix(in_srgb,var(--systemPrimary)_12%,transparent)]',
+  // Selected (state/trackSelection.ts): a stronger fill than the playing row's, and no hairlines.
+  'data-selected:bg-[color-mix(in_srgb,var(--systemPrimary)_24%,transparent)] data-selected:hover:bg-[color-mix(in_srgb,var(--systemPrimary)_28%,transparent)]',
+  'data-selected:before:border-t-transparent [&[data-selected]+&]:before:border-t-transparent select-none',
   'before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:border-t-[0.5px] before:border-t-divider',
   'hover:before:border-t-transparent data-current:before:border-t-transparent [&:hover+&]:before:border-t-transparent [&[data-current]+&]:before:border-t-transparent',
 ].join(' ');
@@ -95,9 +107,12 @@ interface RowProps {
   fallbackArtists?: ArtistRef[];
   source?: ListContext['source'];
   onPlayRow: () => void;
+  /** The list, for selecting: [index] is this row's place in it. */
+  list: ListRef;
+  index: number;
 }
 
-function Row({ track, variant, position, fallbackArtwork, fallbackArtists, source, onPlayRow }: RowProps) {
+function Row({ track, variant, position, fallbackArtwork, fallbackArtists, source, onPlayRow, list, index }: RowProps) {
   const current = usePlayer((s) =>
     isTrackRowCurrent(s.nowPlaying, s.nowPlaying ? (s.queue[s.index]?.source ?? null) : null, track, {
       source,
@@ -108,16 +123,40 @@ function Row({ track, variant, position, fallbackArtwork, fallbackArtists, sourc
   const togglePlay = usePlayer((s) => s.togglePlay);
   const unavailable = track.unavailable;
   const onPlay = () => (unavailable ? undefined : current ? togglePlay() : onPlayRow());
+  const selected = useTrackSelection((s) => s.owner === list.owner && s.rows.has(index));
 
   return (
     <div
       className={`${row} ${rowVariant[variant]}`}
       data-variant={variant}
       data-current={current || undefined}
+      data-selected={selected || undefined}
       data-unavailable={unavailable}
+      data-track-row
+      aria-selected={selected}
       title={unavailable === 'matching' ? 'Looking for this on YouTube Music…' : unavailable === 'missing' ? 'Not found on YouTube Music' : undefined}
       onDoubleClick={onPlay}
-      onContextMenu={unavailable ? undefined : (e) => openContextMenu(e, { kind: 'track', track, source, play: onPlay })}
+      // Shift-click picks a run of rows, not a run of text.
+      onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+      onClick={(e) => {
+        // Links and buttons in the row do their own thing.
+        if (unavailable || (e.target as Element).closest('a, button')) return;
+        clickRow(list, index, { toggle: e.ctrlKey || e.metaKey, range: e.shiftKey });
+      }}
+      onContextMenu={
+        unavailable
+          ? undefined
+          : (e) => {
+              const s = useTrackSelection.getState();
+              if (selected && s.rows.size > 1) {
+                openContextMenu(e, { kind: 'tracks', tracks: selectedTracks(), source: source ?? null });
+                return;
+              }
+              // As file lists do: the right-clicked row becomes the selection.
+              clickRow(list, index, { toggle: false, range: false });
+              openContextMenu(e, { kind: 'track', track, source, play: onPlay });
+            }
+      }
     >
       <div className={`${cell} gap-3`}>
         <div className={`relative grid w-10 shrink-0 place-items-center${variant === 'playlist' ? ' ms-[7px]' : ''}`}>
@@ -230,6 +269,38 @@ export function TrackList({ tracks, variant, fallbackArtwork, fallbackArtists, o
     const track = tracks[i]!;
     playTrack(track.artists.length || !fallbackArtists ? track : { ...track, artists: fallbackArtists }, fallbackArtwork);
   };
+  const owner = useId();
+  const list = useMemo<ListRef>(
+    () => ({ owner, tracks, source: source ?? null, fallbackArtwork, fallbackArtists }),
+    [owner, tracks, source, fallbackArtwork, fallbackArtists],
+  );
+  const holding = useTrackSelection((s) => s.owner === owner);
+  // A page loading more rows keeps the selection; a row taken out drops from it.
+  useEffect(() => syncSelection(list), [list]);
+  // Leaving the page lets go of what was selected on it.
+  useEffect(() => () => void (useTrackSelection.getState().owner === owner && clearTrackSelection()), [owner]);
+  useEffect(() => {
+    if (!holding) return;
+    const typing = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+    const onKey = (e: KeyboardEvent) => {
+      if (typing(e.target)) return;
+      if (e.key === 'Escape') clearTrackSelection();
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        selectAllRows(list);
+      }
+    };
+    // A click anywhere but a row, the selection bar or a menu lets go.
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target as Element).closest?.('[data-track-row], [data-selection-bar], [role="menu"]')) clearTrackSelection();
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDown);
+    };
+  }, [holding, list]);
   const container = useRef<HTMLDivElement>(null);
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   useEffect(() => setScrollElement(document.getElementById('scrollable-page')), []);
@@ -275,6 +346,8 @@ export function TrackList({ tracks, variant, fallbackArtwork, fallbackArtists, o
                   fallbackArtists={fallbackArtists}
                   source={source}
                   onPlayRow={() => playRow(item.index)}
+                  list={list}
+                  index={item.index}
                 />
               </div>
             ))}
@@ -290,6 +363,8 @@ export function TrackList({ tracks, variant, fallbackArtwork, fallbackArtists, o
               fallbackArtists={fallbackArtists}
               source={source}
               onPlayRow={() => playRow(i)}
+              list={list}
+              index={i}
             />
           ))
         )}

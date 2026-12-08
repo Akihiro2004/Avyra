@@ -51,6 +51,10 @@
     <string name="top_songs">Top songs</string>
     <string name="suggested">Suggested</string>
     <string name="song_count">%1$d song</string>
+    <plurals name="songs_removed_from_playlist">
+        <item quantity="one">Removed %d song from the playlist</item>
+        <item quantity="other">Removed %d songs from the playlist</item>
+    </plurals>
     <plurals name="song_count_plural">
         <item quantity="one">%1$d song</item>
         <item quantity="other">%1$d songs</item>

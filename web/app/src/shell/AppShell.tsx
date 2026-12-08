@@ -29,6 +29,7 @@ import { useLyricsEditor } from '@/state/lyricsEditor';
 import { AudioPipelineDialog } from './AudioPipelineDialog';
 import { SongInfoDialog } from './SongInfoDialog';
 import { Toaster } from '@/components/Toaster';
+import { SelectionBar } from '@/components/music/BulkTrackMenu';
 import { FullScreenPlayer } from './fullScreenLoader';
 import { useRouteMemoryAndScroll } from './navigationMemory';
 
@@ -202,6 +203,7 @@ export function AppShell() {
       <Toaster />
       <UpdateNotice />
       {!mini && <ContextMenuHost />}
+      {!mini && <SelectionBar />}
     </div>
     </>
   );

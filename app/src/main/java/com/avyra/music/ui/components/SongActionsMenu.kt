@@ -123,6 +123,8 @@ fun SongActionsMenu(
     onOpenArtist: (String) -> Unit,
     modifier: Modifier = Modifier,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    /** Starts picking several songs on the page, this one first. Null hides the tile. */
+    onSelect: (() -> Unit)? = null,
     /**
      * Takes this track out of the song cache. Null hides the row — the caller
      * passes one only while the cache actually holds some of it.
@@ -218,7 +220,7 @@ fun SongActionsMenu(
 
         // Leads with the actions it is opened for most, as tiles: the rating
         // — kept up after a tap, so the new state shows in place — and Share.
-        if (canRate || shareAction != null) {
+        if (canRate || shareAction != null || onSelect != null) {
             if (startsGroup()) IosMenuSeparator()
             IosMenuQuickActions {
                 if (canRate) {
@@ -241,6 +243,9 @@ fun SongActionsMenu(
                 }
                 shareAction?.let {
                     IosMenuQuickAction(icon = SfIcons.Share, label = stringResource(R.string.share), onClick = it)
+                }
+                onSelect?.let {
+                    IosMenuQuickAction(icon = SfIcons.Check, label = stringResource(R.string.queue_select), onClick = it)
                 }
             }
         }

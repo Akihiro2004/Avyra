@@ -1321,32 +1321,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Drops [song] from the playlist page it is being read on, and takes the
      * row out from under the reader rather than waiting for a re-fetch.
      */
-    fun removeFromPlaylist(browseId: String, song: Song) {
-        val setVideoId = song.setVideoId ?: return
-        if (!requireSignIn()) return
+    fun removeFromPlaylist(browseId: String, song: Song) = removeFromPlaylist(browseId, listOf(song))
+
+    /** Takes [songs] out of the account's playlist at [browseId]; rows without an entry id are skipped. */
+    fun removeFromPlaylist(browseId: String, songs: List<Song>, onDone: (removed: Int) -> Unit = {}) {
+        val entries = songs.mapNotNull { song -> song.setVideoId?.let { it to song.videoId } }
+        if (entries.isEmpty() || !requireSignIn()) return
         val playlistId = browseId.removePrefix("VL")
         viewModelScope.launch {
-            YtMusicRepository.removeFromPlaylist(
-                playlistId,
-                listOf(setVideoId to song.videoId),
-            ).fold(
-                onSuccess = {
-                    libraryStale = true
-                    _detailStack.value = _detailStack.value.map { page ->
-                        val songs = (page.songs as? UiState.Success)?.data
-                        if (page.browseId != browseId || songs == null) {
-                            page
-                        } else {
-                            page.copy(
-                                songs = UiState.Success(
-                                    songs.filterNot { it.setVideoId == setVideoId },
-                                ),
-                            )
-                        }
+            var removed = 0
+            // A request at a time, as the web client edits: YouTube refuses very long action lists.
+            for (chunk in entries.chunked(50)) {
+                if (YtMusicRepository.removeFromPlaylist(playlistId, chunk).isFailure) continue
+                removed += chunk.size
+                val gone = chunk.mapTo(HashSet()) { it.first }
+                libraryStale = true
+                _detailStack.value = _detailStack.value.map { page ->
+                    val pageSongs = (page.songs as? UiState.Success)?.data
+                    if (page.browseId != browseId || pageSongs == null) {
+                        page
+                    } else {
+                        page.copy(songs = UiState.Success(pageSongs.filterNot { it.setVideoId in gone }))
                     }
-                },
-                onFailure = {},
-            )
+                }
+            }
+            onDone(removed)
         }
     }
 

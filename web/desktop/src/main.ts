@@ -358,6 +358,11 @@ function setMini(options: unknown): { mini: boolean; onTop: boolean } | null {
   const o = (options ?? {}) as { on?: unknown; onTop?: unknown; lyrics?: unknown };
   const on = !!o.on;
   const onTop = on && !!o.onTop;
+  // Windows ignores new bounds while a window is minimised: it would come back at its old size
+  // around the other layout (the full app cut off at mini size). Bring it back first; from the
+  // tray, switching is also how it gets shown.
+  if (window.isMinimized()) window.restore();
+  if (!window.isVisible()) window.show();
   if (on) {
     if (!normalBounds) {
       if (window.isFullScreen()) window.setFullScreen(false);

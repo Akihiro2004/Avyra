@@ -2,6 +2,30 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.10
+
+Pick several songs at once, on the phone and the desktop app.
+
+### Added
+
+- Select several songs and act on them together.
+  - Desktop: click a song to select it, Ctrl-click to add or drop one, Shift-click to take a run, Ctrl+A for the whole list, Esc to let go. Right-click the selection for Play, Shuffle, Play next, Add to queue, Add to playlist, Like all, Remove from this playlist and Download. A bar above the player shows how many are picked, with the common actions.
+  - Phone: on an album or playlist, hold a song and tap **Select**. Tap songs to add or drop them, or hold one and drag to sweep a run. The bar at the top plays them next, queues, adds to a playlist, likes, downloads, or removes them from your playlist. Back lets go.
+- Removing or adding many songs to a playlist goes in a few requests instead of one per song.
+
+### Fixed
+
+- Desktop: choosing Mini Player from the tray while Avyra was minimised no longer brings the window back at the wrong size, with the full app cut off inside the mini player (or the other way round).
+- Desktop: the strip across the top of the window that drags it no longer blocks what's under it. The search box, buttons and the update card can be clicked all the way to their top edge; only the empty space around them drags the window.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.10.exe`. Avyra 1.1.9 for Windows updates itself from Settings → Updates.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.10-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.9
 
 A full Lyrics Editor and a professional parametric equaliser for the desktop app, and updates that only reach the devices they're for.

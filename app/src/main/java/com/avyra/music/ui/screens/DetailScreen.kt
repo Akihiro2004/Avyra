@@ -170,6 +170,11 @@ import com.avyra.music.ui.components.RowMoreButton
 import com.avyra.music.ui.components.ROW_DIVIDER_INSET
 import com.avyra.music.ui.components.SHELF_CARD_WIDTH
 import com.avyra.music.ui.components.SongRow
+import com.avyra.music.ui.components.SongBulkAction
+import com.avyra.music.ui.components.SongSelectionBar
+import com.avyra.music.ui.components.SongSelectionState
+import com.avyra.music.ui.components.dragToSelect
+import androidx.compose.runtime.DisposableEffect
 import com.avyra.music.ui.components.SearchPlayingBars
 import com.avyra.music.ui.components.libraryGrid
 import com.avyra.music.ui.components.lightweightLiquidGlass
@@ -330,6 +335,10 @@ fun DetailScreen(
      */
     searching: Boolean = false,
     onSearchingChange: (Boolean) -> Unit = {},
+    /** Several songs picked at once; null where the page's rows can't be (see [SongSelectionState.enabled]). */
+    selection: SongSelectionState? = null,
+    selectionActions: List<SongBulkAction> = emptyList(),
+    onSelectionAction: (List<Song>, SongBulkAction) -> Unit = { _, _ -> },
     /**
      * Saves this release to the account's library, or takes it out —
      * [DetailPage.library] says which way round. Null hides the control
@@ -481,6 +490,15 @@ fun DetailScreen(
     }
     BackHandler(enabled = folderState?.selecting == true) { folderState?.clear() }
 
+    // An artist's top songs and a device folder (which has its own) can't be selected.
+    val pick = selection?.takeIf { folder == null && !isArtist }
+    DisposableEffect(selection, pick) {
+        selection?.enabled = pick != null
+        onDispose { selection?.enabled = false }
+    }
+    val selecting = pick?.active == true
+    BackHandler(enabled = selecting) { pick?.clear() }
+
     // What marks a row as already downloaded, tinted from the sleeve like the
     // rest of the page. Null on any page that is itself a reading of this
     // device — the Downloads folder, one downloaded playlist — where every row
@@ -584,7 +602,15 @@ fun DetailScreen(
                     reorder(palette)
                 } else LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(
+                        if (selecting) {
+                            Modifier.dragToSelect(listState, pick!!, queue, songForKey = { key ->
+                                matches.firstOrNull { "${it.index}_${it.value.videoId}" == key }?.value
+                            })
+                        } else {
+                            Modifier
+                        },
+                    ),
                     // The artist photo runs edge-to-edge up under the glass bar;
                     // a release header clears the bar itself, see [ReleaseHeader].
                     contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
@@ -789,10 +815,11 @@ fun DetailScreen(
                                 song.copy(thumbnailUrl = song.thumbnailUrl ?: page.thumbnailUrl)
                             },
                             onClick = {
-                                onSongClick(queue, position)
+                                if (selecting) pick!!.toggle(song) else onSongClick(queue, position)
                             },
-                            onLongPress = { onSongLongPress(song) },
-                            onSwipeToQueue = { onSongSwipe(song) },
+                            onLongPress = { onSongLongPress(song) }.takeUnless { selecting },
+                            onSwipeToQueue = { onSongSwipe(song) }.takeUnless { selecting },
+                            selected = selecting && pick!!.isSelected(song),
                             rowBackground = Color.Transparent,
                             // The track's place on the release, not its place in
                             // what the filter — or a sort — left standing.
@@ -883,6 +910,17 @@ fun DetailScreen(
             if (isArtist) aboutItem()
         }
 
+                if (selecting) {
+                    SongSelectionBar(
+                        selection = pick!!,
+                        songs = queue,
+                        actions = selectionActions,
+                        onAction = onSelectionAction,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = topBarContentPadding(), start = PAGE_GUTTER, end = PAGE_GUTTER),
+                    )
+                }
                 if (folder != null && folderState != null && folderState.selecting) {
                     LocalFolderSelectionBar(
                         folder = folder,

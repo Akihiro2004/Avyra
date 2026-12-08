@@ -12,7 +12,9 @@ export type ContextTarget =
   /** A song anywhere: the same list as its ⋯ button. */
   | { kind: 'track'; track: Track; source?: QueueSource | null; nowPlaying?: boolean; lead?: ReactNode; play?: () => void }
   /** An album, playlist or artist card. */
-  | { kind: 'item'; item: MusicItem };
+  | { kind: 'item'; item: MusicItem }
+  /** Several selected songs (state/trackSelection.ts). */
+  | { kind: 'tracks'; tracks: Track[]; source: QueueSource | null };
 
 interface ContextMenuState {
   at: { x: number; y: number } | null;

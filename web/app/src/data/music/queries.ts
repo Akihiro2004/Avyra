@@ -249,11 +249,11 @@ export function useSetDisliked() {
   });
 }
 
-/** "Remove from this playlist": the playlist's pages are fetched again once YouTube has it. */
+/** "Remove from this playlist" (one row or a selection): the playlist's pages are fetched again once YouTube has it. */
 export function useRemoveFromPlaylist() {
   return useMutation({
-    mutationFn: ({ playlistId, videoId, setVideoId }: { playlistId: string; videoId: string; setVideoId: string }) =>
-      removeFromPlaylist(playlistId, videoId, setVideoId),
+    mutationFn: ({ playlistId, entries }: { playlistId: string; entries: { videoId: string; setVideoId: string }[] }) =>
+      removeFromPlaylist(playlistId, entries),
     onSettled: (_data, _error, { playlistId }) => {
       const bare = playlistId.replace(/^VL/, '');
       void queryClient.invalidateQueries({ queryKey: ['music', 'playlist', bare] });
@@ -304,7 +304,7 @@ export function usePlaylistOptions(videoId: string, enabled: boolean) {
 
 export function useAddToPlaylist() {
   return useMutation({
-    mutationFn: ({ playlistId, videoId }: { playlistId: string; videoId: string }) => addToPlaylist(playlistId, videoId),
+    mutationFn: ({ playlistId, videoIds }: { playlistId: string; videoIds: string[] }) => addToPlaylist(playlistId, videoIds),
     onSettled: (_data, _error, { playlistId }) => {
       void queryClient.invalidateQueries({ queryKey: ['music', 'playlist', playlistId] });
       void queryClient.invalidateQueries({ queryKey: ['music', 'playlist', `VL${playlistId.replace(/^VL/, '')}`] });
