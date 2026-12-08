@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web-app",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "web/app", "run", "dev", "--", "--port", "5179", "--strictPort"],
+      "port": 5179
+    }
+  ]
+}
