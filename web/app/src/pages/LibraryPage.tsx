@@ -1,3 +1,4 @@
+import { Plus } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Navigate, useParams } from 'react-router';
 import { PageHeader } from '@/components/PageHeader';
@@ -5,7 +6,9 @@ import { CircleLockup, SquareLockup, VideoLockup } from '@/components/music/Lock
 import { EmptyState, LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
 import { TrackList } from '@/components/music/TrackList';
 import { isLibrarySection, LIBRARY_SECTIONS } from '@/data/music/library';
+import { localPlaylistItems, useCollections, withLocalPlaylists } from '@/data/music/collections';
 import { useLibrary, useSignedIn, useYouTubeReady } from '@/data/music/queries';
+import { openCollectionDialog } from '@/shell/CollectionDialogs';
 import { useYtAuth } from '@/extension/useYtAuth';
 import { PlainSkeleton } from '@/skeletons/PageSkeletons';
 import { seeAllGrid, seeAllTracks } from './pageStyles';
@@ -32,6 +35,7 @@ export default function LibraryPage() {
   const auth = useYtAuth();
   const signedIn = useSignedIn();
   const library = useLibrary(isLibrarySection(section) ? section : 'playlists');
+  const local = useCollections((s) => s.playlists);
   const loadMore = useLoadMore(
     library.hasNextPage && !library.isFetchingNextPage && !library.isFetchNextPageError
       ? () => void library.fetchNextPage()
@@ -55,11 +59,27 @@ export default function LibraryPage() {
   if (library.isError && !library.data) return <LoadError error={library.error} onRetry={() => void library.refetch()} />;
   if (!library.data) return <PlainSkeleton />;
 
-  const grid = library.data.pages.flatMap((page) => page.data.grid);
+  const youtube = library.data.pages.flatMap((page) => page.data.grid);
+  // All Playlists is one list: this computer's playlists sit with YouTube Music's.
+  const grid = section === 'playlists' ? withLocalPlaylists(youtube, localPlaylistItems(local)) : youtube;
   const tracks = library.data.pages.flatMap((page) => page.data.tracks);
   return (
     <>
-      <PageHeader title={title} />
+      <PageHeader
+        title={title}
+        actions={
+          section === 'playlists' && (
+            // Far right, nudged below the window controls (44px tall, top right) so no click on it can land on Minimize.
+            <button
+              type="button"
+              className="ms-auto inline-flex h-9 flex-none translate-y-2.5 items-center gap-1.5 rounded-pill bg-quinary px-3.5 type-callout-emphasized text-primary transition-colors duration-150 hover:bg-quaternary"
+              onClick={() => openCollectionDialog({ kind: 'new-playlist', tracks: [] })}
+            >
+              <Plus size={16} strokeWidth={2.2} /> New Playlist
+            </button>
+          )
+        }
+      />
       {!grid.length && !tracks.length && <EmptyState title="Nothing here yet" />}
       {grid.length > 0 && (
         <ul className={seeAllGrid} data-wide={grid.every((i) => i.wide) || undefined}>

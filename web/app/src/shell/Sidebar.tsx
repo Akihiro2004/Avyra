@@ -1,4 +1,4 @@
-import { ArrowUpRight, ListMusic, Settings } from 'lucide-react';
+import { ArrowUpRight, ListMusic, Plus, Settings } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import { MdOutlineExtension } from 'react-icons/md';
 import { useLocation, useNavigate } from 'react-router';
@@ -24,7 +24,9 @@ import { isQueueSourceCurrent } from '@/components/music/nowPlayingMatch';
 import { PlayingIndicator } from '@/components/music/PlayingIndicator';
 import { config } from '@/config';
 import { LIBRARY_SECTIONS, type LibrarySection } from '@/data/music/library';
+import { localPlaylistItems, useCollections, withLocalPlaylists } from '@/data/music/collections';
 import { useLibraryPlaylists, useSignedIn } from '@/data/music/queries';
+import { openCollectionDialog } from './CollectionDialogs';
 import { useSpotifyPlaylists } from '@/data/spotify/queries';
 import { useExtensionUpdate } from '@/extension/useExtensionUpdate';
 import { useSpotifySignedIn } from '@/extension/useSpotifyAuth';
@@ -140,22 +142,42 @@ function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate: () => vo
 }
 
 /** Library and Playlists (report §1), once YouTube requests are made as the user. */
-function LibraryNav({ onNavigate }: { onNavigate: () => void }) {
-  const playlists = useLibraryPlaylists();
+function LibraryNav({ onNavigate, signedIn }: { onNavigate: () => void; signedIn: boolean }) {
+  const youtube = useLibraryPlaylists();
+  const local = useCollections((s) => s.playlists);
+  // One list: YouTube Music's playlists with this computer's after Liked Music.
+  const playlists = { data: withLocalPlaylists(youtube.data ?? [], localPlaylistItems(local)) };
   const activeSource = usePlayer((s) => (s.nowPlaying ? (s.queue[s.index]?.source ?? null) : null));
   const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering');
   return (
     <>
-      <h2 className={sectionHeader}>Library</h2>
-      <NavList items={LIBRARY} onNavigate={onNavigate} />
-      <h2 className={sectionHeader}>Playlists</h2>
+      {signedIn && (
+        <>
+          <h2 className={sectionHeader}>Library</h2>
+          <NavList items={LIBRARY} onNavigate={onNavigate} />
+        </>
+      )}
+      <div className="flex items-center justify-between pr-1">
+        <h2 className={sectionHeader}>Playlists</h2>
+        <button
+          type="button"
+          className="mt-4 grid size-6 place-items-center rounded-full text-secondary transition-colors hover:bg-quinary hover:text-primary"
+          aria-label="New Playlist"
+          title="New Playlist"
+          onClick={() => openCollectionDialog({ kind: 'new-playlist', tracks: [] })}
+        >
+          <Plus size={16} strokeWidth={2.2} />
+        </button>
+      </div>
       <ul className={list}>
-        <li>
-          <SectionNavLink to="/library/playlists" className={item} onNavigate={onNavigate}>
-            <AllPlaylistsIcon size={24} className={icon} />
-            <span className={navLabel}>{LIBRARY_SECTIONS.playlists.title}</span>
-          </SectionNavLink>
-        </li>
+        {signedIn && (
+          <li>
+            <SectionNavLink to="/library/playlists" className={item} onNavigate={onNavigate}>
+              <AllPlaylistsIcon size={24} className={icon} />
+              <span className={navLabel}>{LIBRARY_SECTIONS.playlists.title}</span>
+            </SectionNavLink>
+          </li>
+        )}
         {playlists.data?.map((playlist) => {
           const isCurrent = isQueueSourceCurrent(activeSource, 'playlist', playlist.id);
           return (
@@ -262,7 +284,7 @@ export function Sidebar() {
         </div>
         <div className="relative z-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-1 [mask-image:linear-gradient(180deg,transparent_0%,#000_10px,#000_calc(100%-12px),transparent_100%)] [scrollbar-width:none]">
           <NavList items={PRIMARY} onNavigate={close} />
-          {signedIn && <LibraryNav onNavigate={close} />}
+          <LibraryNav onNavigate={close} signedIn={signedIn} />
           {spotifySignedIn && <SpotifyNav onNavigate={close} />}
         </div>
         <div className="relative z-1 flex flex-col gap-2 px-3 pt-2.5 pb-4">

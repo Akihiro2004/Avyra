@@ -550,7 +550,11 @@ export default function LyricsEditor({ target }: { target: LyricsEditorTarget })
             </button>
           </div>
           <span className="type-callout-emphasized tabular-nums">
-            <span ref={clockRef}>00:00.00</span>
+            {/* DM Sans has no tabular figures ("0" is twice as wide as "1"), so the clock gets a
+                box as wide as its widest reading; otherwise everything after it jitters as it ticks. */}
+            <span ref={clockRef} className="inline-block min-w-[4.7em] text-right">
+              00:00.00
+            </span>
             <span className="text-secondary"> / {formatStamp(durationSec * 1000).slice(0, 5)}</span>
           </span>
           <div className="flex rounded-pill bg-quinary p-0.5" role="group" aria-label="Speed">

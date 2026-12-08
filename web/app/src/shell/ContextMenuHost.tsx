@@ -8,6 +8,8 @@ import {
   SkipBack,
   SkipForward,
   Pause,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import { AlbumIcon, ArtistIcon, DownloadIcon, PlayLastIcon, PlayNextIcon, RadioIcon } from '@/components/icons/MenuIcons';
 import { Menu, MenuHeader, MenuItem, MenuSeparator, type MenuPlacement } from '@/components/Menu';
@@ -16,6 +18,8 @@ import { playList, shuffleList, type ListContext } from '@/components/music/play
 import { TracksMenuItems } from '@/components/music/BulkTrackMenu';
 import { TrackMenuItems } from '@/components/music/TrackMenu';
 import { fetchPlaylist } from '@/data/music/api';
+import { isLocalPlaylistId } from '@/data/music/collections';
+import { openCollectionDialog } from './CollectionDialogs';
 import { albumQuery, artistQuery } from '@/data/music/queries';
 import type { MusicItem, Track } from '@/data/music/types';
 import { desktop } from '@/desktop';
@@ -62,6 +66,7 @@ async function tracksOf(item: MusicItem): Promise<{ tracks: Track[]; context: Li
 /** YouTube Music's own address for a card, for Copy Link. */
 function linkFor(item: MusicItem): string | null {
   if (item.kind === 'album') return `https://music.youtube.com/browse/${item.id}`;
+  if (item.kind === 'playlist' && isLocalPlaylistId(item.id)) return null;
   if (item.kind === 'playlist') return `https://music.youtube.com/playlist?list=${item.id.replace(/^VL/, '')}`;
   if (item.kind === 'artist') return `https://music.youtube.com/channel/${item.id}`;
   return null;
@@ -141,6 +146,16 @@ function ItemMenuItems({ item, onClose }: { item: MusicItem; onClose: () => void
         <MenuItem icon={<Link2 size={16} />} onSelect={() => (onClose(), void copyText(link, 'Link copied'))}>
           Copy link
         </MenuItem>
+      )}
+      {item.kind === 'playlist' && isLocalPlaylistId(item.id) && (
+        <>
+          <MenuItem icon={<Pencil size={15} />} onSelect={() => (onClose(), openCollectionDialog({ kind: 'edit-playlist', id: item.id }))}>
+            Rename…
+          </MenuItem>
+          <MenuItem icon={<Trash2 size={15} />} onSelect={() => (onClose(), openCollectionDialog({ kind: 'delete-playlist', id: item.id }))}>
+            Delete playlist…
+          </MenuItem>
+        </>
       )}
     </>
   );

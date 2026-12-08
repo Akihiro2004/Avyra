@@ -1,9 +1,13 @@
 import { useCallback } from 'react';
 import { useParams } from 'react-router';
-import { DetailHeader } from '@/components/music/DetailHeader';
+import { Pencil, Trash2 } from 'lucide-react';
+import { DetailHeader, detailButton } from '@/components/music/DetailHeader';
 import { playList, shuffleList } from '@/components/music/play';
 import { LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
+import { EmptyState } from '@/components/music/States';
 import { TrackList } from '@/components/music/TrackList';
+import { isLocalPlaylistId } from '@/data/music/collections';
+import { openCollectionDialog } from '@/shell/CollectionDialogs';
 import { usePlaylist, useYouTubeReady } from '@/data/music/queries';
 import { useArtworkColor } from '@/lib/artworkColor';
 import { usePageTint } from '@/lib/usePageTint';
@@ -23,12 +27,13 @@ export default function PlaylistPage() {
     if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
-  if (missing) return <NeedsExtension />;
+  if (missing && !isLocalPlaylistId(id)) return <NeedsExtension />;
   if (playlist.isError && !playlist.data) return <LoadError error={playlist.error} onRetry={() => void playlist.refetch()} />;
   if (!playlist.data || !header) return <PlaylistSkeleton />;
 
   const tracks = playlist.data.pages.flatMap((page) => page.tracks);
   const context = { source: { title: header.title, type: 'playlist' as const, id } };
+  const own = isLocalPlaylistId(id);
   return (
     <>
       <DetailHeader
@@ -37,6 +42,18 @@ export default function PlaylistPage() {
         canPlay={tracks.length > 0}
         onPlay={() => playList(tracks, 0, context)}
         onShuffle={() => shuffleList(tracks, context)}
+        extra={
+          own && (
+            <>
+              <button type="button" className={detailButton.circle} aria-label="Edit playlist" title="Edit" onClick={() => openCollectionDialog({ kind: 'edit-playlist', id })}>
+                <Pencil size={15} />
+              </button>
+              <button type="button" className={detailButton.circle} aria-label="Delete playlist" title="Delete" onClick={() => openCollectionDialog({ kind: 'delete-playlist', id })}>
+                <Trash2 size={15} />
+              </button>
+            </>
+          )
+        }
         download={{
           id: `playlist:${id}`,
           tracks,
@@ -54,7 +71,10 @@ export default function PlaylistPage() {
           },
         }}
       />
-      <TrackList tracks={tracks} variant="playlist" onNearEnd={onNearEnd} source={context.source} />
+      {own && !tracks.length && (
+        <EmptyState title="No songs yet" detail="Right-click any song, or a selection, and choose Add to playlist. Your Local Music files can go here too." />
+      )}
+      {(tracks.length > 0 || !own) && <TrackList tracks={tracks} variant="playlist" onNearEnd={onNearEnd} source={context.source} />}
       {isFetchingNextPage && <div className="flex justify-center py-5 type-callout text-secondary">Loading more songs…</div>}
       {playlist.isFetchNextPageError && <LoadMoreError onRetry={() => void fetchNextPage()} />}
       <footer className={detailFooter}>

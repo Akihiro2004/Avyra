@@ -28,6 +28,7 @@ import { useMiniPlayer } from '@/state/miniPlayer';
 import { useLyricsEditor } from '@/state/lyricsEditor';
 import { AudioPipelineDialog } from './AudioPipelineDialog';
 import { SongInfoDialog } from './SongInfoDialog';
+import { CollectionDialogs } from './CollectionDialogs';
 import { Toaster } from '@/components/Toaster';
 import { SelectionBar } from '@/components/music/BulkTrackMenu';
 import { FullScreenPlayer } from './fullScreenLoader';
@@ -200,6 +201,7 @@ export function AppShell() {
       <LyricsEditorHost />
       <AudioPipelineDialog />
       <SongInfoDialog />
+      <CollectionDialogs />
       <Toaster />
       <UpdateNotice />
       {!mini && <ContextMenuHost />}

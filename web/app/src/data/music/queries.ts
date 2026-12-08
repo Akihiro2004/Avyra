@@ -34,6 +34,7 @@ import {
   type LikeStatus,
   type Paged,
 } from './api';
+import { isLocalPlaylistId } from './collections';
 import { isLibrarySection, LIKED_MUSIC_PLAYLIST, type LibrarySection } from './library';
 import type { AlbumPage, BrowseLink, BrowsePage, HeaderInfo, PlaylistPage, Shelf, Track } from './types';
 
@@ -127,7 +128,8 @@ export function useHome() {
 }
 export function usePlaylist(id: string) {
   const { ready } = useYouTubeReady();
-  return useInfiniteQuery({ ...playlistQuery(id), enabled: ready });
+  // A playlist on this computer never waits on YouTube.
+  return useInfiniteQuery({ ...playlistQuery(id), enabled: ready || isLocalPlaylistId(id) });
 }
 
 /** Typeahead: debounced, and anonymous like the app's (Innertube.searchTypeahead). */

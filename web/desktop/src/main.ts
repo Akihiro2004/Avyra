@@ -36,6 +36,7 @@ import { libraryAddFolder, libraryGet, libraryRemoveFolder, libraryReveal, libra
 import { exportLyrics, fileLyrics, importedLyrics, importLyrics, removeImportedLyrics, saveImportedLyrics } from './lyricsFiles';
 import { configFlush, configGet, configSet } from './configStore';
 import { playbackFlush, playbackGet, playbackSaveNow, playbackSet } from './playbackStore';
+import { collectionsGet, collectionsSet } from './collectionsStore';
 import { browserWindows, closeBrowserWindow, openBrowserWindow, openExternally, opensInApp } from './windows';
 import { checkForUpdates, installNow, startUpdater, updateState } from './updater';
 
@@ -472,6 +473,8 @@ app.whenReady().then(async () => {
   });
 
   // Dedicated config/playback.json for resuming the last played song and its timestamp.
+  ipcMain.handle('avyra-collections:get', (event) => (fromPage(event) ? collectionsGet() : null));
+  ipcMain.handle('avyra-collections:set', (event, data: unknown) => (fromPage(event) ? collectionsSet(data) : false));
   ipcMain.handle('avyra-playback:get', (event) => (fromPage(event) ? playbackGet() : null));
   ipcMain.handle('avyra-playback:set', (event, state: unknown) => (fromPage(event) ? playbackSet(state) : null));
   ipcMain.on('avyra-playback:save-now', (event, state: unknown) => {

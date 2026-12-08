@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, FolderPlus, RefreshCw, Search } from 'lucide-react';
+import { ChevronLeft, FolderPlus, Pencil, Plus, RefreshCw, Search } from 'lucide-react';
 import { Link } from 'react-router';
 import { PageHeader } from '@/components/PageHeader';
 import { EmptyState } from '@/components/music/States';
 import { TrackList } from '@/components/music/TrackList';
 import type { LocalTrack } from '@/desktop';
+import { useCollections } from '@/data/music/collections';
 import { addMusicFolder, loadLocalMusic, rescanLocalMusic, useLocalMusic } from '@/playback/localMusic';
+import { openCollectionDialog } from '@/shell/CollectionDialogs';
 import { seeAllTracks } from './pageStyles';
 
 type Tab = 'songs' | 'albums' | 'artists';
-type Filter = { kind: 'album' | 'artist'; name: string } | null;
+/** [albumId]: one of the listener's own albums (data/music/collections.ts), not one read from the files' tags. */
+type Filter = { kind: 'album' | 'artist'; name: string; albumId?: string } | null;
 
 const albumArtist = (t: LocalTrack) => t.local.albumArtist ?? t.artists[0]?.name ?? 'Unknown artist';
 const byAlbumOrder = (a: LocalTrack, b: LocalTrack) => (a.index ?? 999) - (b.index ?? 999) || a.title.localeCompare(b.title);
@@ -19,6 +22,7 @@ interface Group {
   subtitle: string;
   art: string | null;
   tracks: LocalTrack[];
+  albumId?: string;
 }
 
 function groupBy(tracks: LocalTrack[], key: (t: LocalTrack) => string[], subtitle: (ts: LocalTrack[]) => string): Group[] {
@@ -56,6 +60,7 @@ export default function LocalMusicPage() {
   const [tab, setTab] = useState<Tab>('songs');
   const [filter, setFilter] = useState<Filter>(null);
   const [query, setQuery] = useState('');
+  const ownAlbums = useCollections((s) => s.albums);
   useEffect(loadLocalMusic, []);
 
   const tracks = library?.tracks ?? [];
@@ -69,10 +74,31 @@ export default function LocalMusicPage() {
           ),
     [tracks, q],
   );
-  const albums = useMemo(
-    () => groupBy(matching, (t) => (t.album ? [t.album.name] : []), (ts) => albumArtist(ts[0]!)),
-    [matching],
+  const byId = useMemo(() => new Map(tracks.map((t) => [t.videoId, t])), [tracks]);
+  // The listener's own albums, in their own order, numbered by it; songs no longer found drop out.
+  const own = useMemo(
+    () =>
+      ownAlbums.map((a) => {
+        const ts = a.trackIds.flatMap((id, i) => {
+          const t = byId.get(id);
+          return t ? [{ ...t, index: i + 1 }] : [];
+        });
+        return { name: a.title, subtitle: [a.artist || 'Album', a.year].filter(Boolean).join(' • '), art: a.cover ?? ts.find((t) => t.thumbnail)?.thumbnail ?? null, tracks: ts, albumId: a.id };
+      }),
+    [ownAlbums, byId],
   );
+  const albums = useMemo(() => {
+    const hits = new Set(matching.map((t) => t.videoId));
+    const ownShown = !q ? own : own.filter((g) => g.name.toLowerCase().includes(q) || g.tracks.some((t) => hits.has(t.videoId)));
+    return [...groupBy(matching, (t) => (t.album ? [t.album.name] : []), (ts) => albumArtist(ts[0]!)), ...ownShown].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+    );
+  }, [matching, own, q]);
+  const openAlbum = filter?.albumId ? own.find((g) => g.albumId === filter.albumId) : undefined;
+  // Deleted from its own Edit dialog: back to the albums.
+  useEffect(() => {
+    if (filter?.albumId && !openAlbum) setFilter(null);
+  }, [filter, openAlbum]);
   const artists = useMemo(
     () =>
       groupBy(
@@ -84,11 +110,12 @@ export default function LocalMusicPage() {
   );
   const shown = useMemo(() => {
     if (!filter) return matching;
+    if (filter.albumId) return openAlbum?.tracks ?? [];
     const list = matching.filter((t) =>
       filter.kind === 'album' ? t.album?.name === filter.name : t.artists.some((a) => a.name === filter.name) || (!t.artists.length && filter.name === 'Unknown artist'),
     );
     return filter.kind === 'album' ? [...list].sort(byAlbumOrder) : list;
-  }, [matching, filter]);
+  }, [matching, filter, openAlbum]);
 
   const empty = library && !tracks.length;
   const pick = (next: Tab) => {
@@ -98,7 +125,7 @@ export default function LocalMusicPage() {
 
   return (
     <>
-      <PageHeader title={filter ? filter.name : 'Local Music'} />
+      <PageHeader title={filter ? (openAlbum?.name ?? filter.name) : 'Local Music'} />
       <div className="mx-(--body-gutter) mt-2 flex flex-wrap items-center gap-3">
         {filter ? (
           <button type="button" className={textButton} onClick={() => setFilter(null)}>
@@ -113,6 +140,16 @@ export default function LocalMusicPage() {
               </button>
             ))}
           </div>
+        )}
+        {filter?.albumId && (
+          <button type="button" className={textButton} onClick={() => openCollectionDialog({ kind: 'album', id: filter.albumId!, trackIds: [] })}>
+            <Pencil size={15} /> Edit Album
+          </button>
+        )}
+        {!filter && tab === 'albums' && library && tracks.length > 0 && (
+          <button type="button" className={textButton} onClick={() => openCollectionDialog({ kind: 'album', id: null, trackIds: [] })}>
+            <Plus size={16} strokeWidth={2.2} /> New Album
+          </button>
         )}
         <div className="relative ms-auto flex w-[min(260px,100%)] items-center">
           <Search size={15} strokeWidth={2.4} className="pointer-events-none absolute left-2.5 text-secondary" aria-hidden="true" />
@@ -157,11 +194,20 @@ export default function LocalMusicPage() {
         ) : (
           <EmptyState title="No songs match" />
         )
+      ) : tab === 'albums' && !albums.length ? (
+        <EmptyState
+          title={q ? 'No albums match' : 'No albums yet'}
+          detail={q ? undefined : 'Albums come from your files’ tags. Make your own with New Album, or select songs and right-click.'}
+        />
       ) : (
         <ul className="mx-(--body-gutter) mt-6 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-x-5 gap-y-6">
           {(tab === 'albums' ? albums : artists).map((g) => (
-            <li key={g.name}>
-              <button type="button" className="group w-full text-left" onClick={() => setFilter({ kind: tab === 'albums' ? 'album' : 'artist', name: g.name })}>
+            <li key={g.albumId ?? g.name}>
+              <button
+                type="button"
+                className="group w-full text-left"
+                onClick={() => setFilter({ kind: tab === 'albums' ? 'album' : 'artist', name: g.name, albumId: g.albumId })}
+              >
                 <div className="transition-transform duration-200 group-hover:scale-[1.02]">
                   <Cover art={g.art} name={g.name} round={tab === 'artists'} />
                 </div>

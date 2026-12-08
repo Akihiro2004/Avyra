@@ -78,6 +78,10 @@ contextBridge.exposeInMainWorld('avyraDesktop', {
     get: () => ipcRenderer.invoke('avyra-config:get'),
     set: (patch: unknown) => ipcRenderer.invoke('avyra-config:set', patch),
   },
+  collections: {
+    get: () => ipcRenderer.invoke('avyra-collections:get'),
+    set: (data: unknown) => ipcRenderer.invoke('avyra-collections:set', data),
+  },
   playback: {
     get: () => ipcRenderer.invoke('avyra-playback:get'),
     set: (state: unknown) => ipcRenderer.invoke('avyra-playback:set', state),

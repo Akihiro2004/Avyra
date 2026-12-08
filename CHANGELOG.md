@@ -12,10 +12,13 @@ Pick several songs at once, on the phone and the desktop app.
   - Desktop: click a song to select it, Ctrl-click to add or drop one, Shift-click to take a run, Ctrl+A for the whole list, Esc to let go. Right-click the selection for Play, Shuffle, Play next, Add to queue, Add to playlist, Like all, Remove from this playlist and Download. A bar above the player shows how many are picked, with the common actions.
   - Phone: on an album or playlist, hold a song and tap **Select**. Tap songs to add or drop them, or hold one and drag to sweep a run. The bar at the top plays them next, queues, adds to a playlist, likes, downloads, or removes them from your playlist. Back lets go.
 - Removing or adding many songs to a playlist goes in a few requests instead of one per song.
+- Desktop: make your own playlists. **New Playlist** is the + next to Playlists in the sidebar, the button on All Playlists, and the first choice under **Add to playlist**. Save it to YouTube Music (YouTube songs only, on every device) or to this computer, where a playlist can mix YouTube songs with your Local Music files. Playlists on this computer sit in the same list as YouTube Music's, open like them, and can be renamed or deleted; adding to them never contacts YouTube.
+- Desktop: make albums from your Local Music files. **New Album** on Local Music → Albums, or select songs and right-click → **New Album from These Songs…**. Give it a name, artist, year and cover, and pick the songs in order. Albums are kept in Avyra; your files aren't changed.
 
 ### Fixed
 
 - Desktop: choosing Mini Player from the tray while Avyra was minimised no longer brings the window back at the wrong size, with the full app cut off inside the mini player (or the other way round).
+- Desktop: the time in the Lyrics Editor no longer shifts the speed buttons beside it as it ticks.
 - Desktop: the strip across the top of the window that drags it no longer blocks what's under it. The search box, buttons and the update card can be clicked all the way to their top edge; only the empty space around them drags the window.
 
 ### Downloads

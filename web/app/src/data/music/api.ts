@@ -4,6 +4,7 @@ import { getInnertube, getMusicClient, getSignedInnertube } from '@/playback/you
 import { isExactArtistMatch, normalizedArtistName } from '@/lib/artistCredits';
 import { best, queries, type MatchTarget } from '@/data/match/trackMatcher';
 import { LIBRARY_SECTIONS, LIKED_MUSIC_PLAYLIST, type LibrarySection } from './library';
+import { isLocalPlaylistId, localPlaylistPage, removeFromLocalPlaylist } from './collections';
 import {
   mapAlbum,
   mapArtist,
@@ -149,6 +150,8 @@ function playlistTracks(page: YTMusic.Playlist): Paged<Track[]> {
 
 /** The header and first page of tracks; `more` fetches the rest page by page. */
 export async function fetchPlaylist(id: string): Promise<{ page: PlaylistPage; more: Paged<Track[]>['next'] }> {
+  // A playlist on this computer: read from disk, never from YouTube.
+  if (isLocalPlaylistId(id)) return { page: await localPlaylistPage(id), more: null };
   const yt = await getMusicClient();
   const playlist = await yt.music.getPlaylist(id);
   return { page: mapPlaylist(id, playlist), more: playlistTracks(playlist).next };
@@ -274,6 +277,7 @@ async function editPlaylist(playlistId: string, actions: Record<string, string>[
 
 /** Takes entries out of an editable playlist, by the entry ids their rows' menus named. */
 export async function removeFromPlaylist(playlistId: string, entries: { videoId: string; setVideoId: string }[]): Promise<void> {
+  if (isLocalPlaylistId(playlistId)) return removeFromLocalPlaylist(playlistId, entries.map((e) => e.setVideoId));
   await editPlaylist(
     playlistId,
     entries.map(({ videoId, setVideoId }) => ({ action: 'ACTION_REMOVE_VIDEO', setVideoId, removedVideoId: videoId })),

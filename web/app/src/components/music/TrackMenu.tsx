@@ -51,6 +51,8 @@ import { config } from '@/config';
 import { useParty } from '@/party/listenTogether';
 import { downloadTrack, removeDownload, useDownloads } from '@/playback/download';
 import { isLocalMusicKey, useIsDownloaded } from '@/playback/localAudio';
+import { isLocalPlaylistId } from '@/data/music/collections';
+import { PlaylistPicker } from './PlaylistPicker';
 import { desktop } from '@/desktop';
 import type { QueueSource } from '@/playback/queue/timeline';
 import {
@@ -84,52 +86,6 @@ const isAddonKey = (videoId: string) => videoId.startsWith('src:');
 
 /** The link YouTube Music's own Share gives. */
 export const shareUrl = (videoId: string) => `https://music.youtube.com/watch?v=${videoId}`;
-
-function PlaylistChoices({ videoId, onDone, onBack }: { videoId: string; onDone: () => void; onBack: () => void }) {
-  const options = usePlaylistOptions(videoId, true);
-  const add = useAddToPlaylist();
-  return (
-    <>
-      <MenuItem icon={<ChevronLeft size={14} />} onSelect={onBack}>
-        Back
-      </MenuItem>
-      <MenuSeparator />
-      <MenuHeader>Add to Playlist</MenuHeader>
-      {options.isPending && (
-        <MenuItem disabled onSelect={() => {}}>
-          Loading…
-        </MenuItem>
-      )}
-      {options.isError && (
-        <MenuItem disabled onSelect={() => {}}>
-          Couldn’t load your playlists
-        </MenuItem>
-      )}
-      {options.data?.length === 0 && (
-        <MenuItem disabled onSelect={() => {}}>
-          No playlists yet
-        </MenuItem>
-      )}
-      {options.data?.map((option) => (
-        <MenuItem
-          key={option.playlistId}
-          onSelect={() => {
-            add.mutate(
-              { playlistId: option.playlistId, videoIds: [videoId] },
-              {
-                onSuccess: () => toast(`Added to ${option.title}`),
-                onError: () => toast(`Couldn’t add to ${option.title}`),
-              },
-            );
-            onDone();
-          }}
-        >
-          {option.title}
-        </MenuItem>
-      ))}
-    </>
-  );
-}
 
 /** "12:04 left", ticking while the submenu is open. */
 function useSleepRemaining(): number | null {
@@ -414,7 +370,7 @@ export function TrackMenuItems({
   const removeFromHistory = useRemoveFromHistory();
 
   if (view === 'playlists') {
-    return <PlaylistChoices videoId={track.videoId} onDone={onClose} onBack={() => setView('main')} />;
+    return <PlaylistPicker tracks={[track]} onDone={onClose} onBack={() => setView('main')} />;
   }
   if (view === 'sleep-timer') {
     return <SleepTimerChoices onBack={() => setView('main')} onDone={onClose} />;
@@ -423,12 +379,13 @@ export function TrackMenuItems({
   const { playNext, addToQueue, startRadio } = usePlayer.getState();
   const nowPlaying = variant === 'now-playing';
   const isAddonTrack = isAddonKey(track.videoId);
-  const removal = !nowPlaying && signedIn && !isAddonTrack ? (track.removal ?? null) : null;
+  // A playlist on this computer is always the listener's to edit; YouTube's only signed in.
+  const removal =
+    !nowPlaying && track.removal && (isLocalPlaylistId(track.removal.playlistId) || (signedIn && !isAddonTrack)) ? track.removal : null;
   const historyToken =
     !nowPlaying && signedIn && !isAddonTrack && (track.historyToken ?? null) && (!source || source.type === 'library')
       ? track.historyToken!
       : null;
-  const showPlaylistGroup = (signedIn && !isAddonTrack) || !!removal;
   const artistNames = track.artists.map((a) => a.name).filter(Boolean).join(', ');
   const showAlbum = !isAddonTrack && Boolean(track.album?.id || track.album?.name || nowPlaying);
   const showArtist = !isAddonTrack && track.artists.length > 0;
@@ -457,18 +414,12 @@ export function TrackMenuItems({
 
       {nowPlaying && <NowPlayingItems track={track} onClose={onClose} />}
 
-      {showPlaylistGroup && (
+      {!track.unavailable && (
         <>
           <MenuSeparator />
-          {signedIn && !isAddonTrack && (
-            <MenuItem
-              icon={<AddToPlaylistIcon size={17} />}
-              trailing={<ChevronRight size={14} />}
-              onSelect={() => setView('playlists')}
-            >
-              Add to playlist
-            </MenuItem>
-          )}
+          <MenuItem icon={<AddToPlaylistIcon size={17} />} trailing={<ChevronRight size={14} />} onSelect={() => setView('playlists')}>
+            Add to playlist
+          </MenuItem>
           {removal && (
             <MenuItem
               icon={<RemoveFromPlaylistIcon size={17} />}

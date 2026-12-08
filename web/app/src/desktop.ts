@@ -159,6 +159,11 @@ interface DesktopApi {
     get(): Promise<Record<string, unknown>>;
     set(patch: Record<string, unknown>): Promise<Record<string, unknown>>;
   };
+  /** The listener's own playlists and albums (data/music/collections.ts). */
+  collections?: {
+    get(): Promise<unknown>;
+    set(data: unknown): Promise<boolean>;
+  };
   playback?: {
     get(): Promise<SavedPlayback | null>;
     set(state: SavedPlayback): Promise<SavedPlayback | null>;

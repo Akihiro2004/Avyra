@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { BackButton } from './BackButton';
 
 /**
@@ -5,13 +6,15 @@ import { BackButton } from './BackButton';
  * It stays at the top as the page scrolls, on a frosted band that fades in
  * (styles/global.css, .page-header).
  */
-export function PageHeader({ title, back = false, fallback }: { title: string; back?: boolean; fallback?: string }) {
+/** [actions]: buttons beside the title (All Playlists' New Playlist). */
+export function PageHeader({ title, back = false, fallback, actions }: { title: string; back?: boolean; fallback?: string; actions?: ReactNode }) {
   return (
     <div className="page-header">
       <div className="page-header-band" aria-hidden="true" />
       <div className="relative mx-(--body-gutter) flex items-center gap-3 pt-8">
         {back && <BackButton fallback={fallback} />}
         <h1 className="page-header-title min-w-0 type-header-emphasized">{title}</h1>
+        {actions}
       </div>
     </div>
   );

@@ -1,8 +1,9 @@
-import { ChevronLeft, ChevronRight, MoreHorizontal, Play, Shuffle, X } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, Play, Shuffle, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { isAddonKey } from '@/addons/resolve';
 import {
   AddToPlaylistIcon,
+  AlbumIcon,
   DownloadIcon,
   LikeIcon,
   PlayLastIcon,
@@ -10,7 +11,8 @@ import {
   RemoveFromPlaylistIcon,
 } from '@/components/icons/MenuIcons';
 import { Menu, MenuHeader, MenuItem, MenuSeparator } from '@/components/Menu';
-import { useAddToPlaylist, usePlaylistOptions, useRemoveFromPlaylist, useSetLiked, useSignedIn } from '@/data/music/queries';
+import { isLocalPlaylistId } from '@/data/music/collections';
+import { useRemoveFromPlaylist, useSetLiked, useSignedIn } from '@/data/music/queries';
 import type { Track } from '@/data/music/types';
 import { desktop } from '@/desktop';
 import { downloadAll } from '@/playback/download';
@@ -20,6 +22,8 @@ import { usePlayer } from '@/state/player';
 import { toast } from '@/state/toast';
 import { clearTrackSelection, selectedTracks, useTrackSelection } from '@/state/trackSelection';
 import { playList, shuffleList } from './play';
+import { PlaylistPicker } from './PlaylistPicker';
+import { openCollectionDialog } from '@/shell/CollectionDialogs';
 
 const songs = (n: number) => `${n} ${n === 1 ? 'song' : 'songs'}`;
 
@@ -30,53 +34,6 @@ const accountSongs = (tracks: Track[]) => tracks.filter((t) => !isAddonKey(t.vid
 function commonRemoval(tracks: Track[]): string | null {
   const id = tracks[0]?.removal?.playlistId;
   return id && tracks.every((t) => t.removal?.playlistId === id) ? id : null;
-}
-
-function PlaylistChoices({ tracks, onDone, onBack }: { tracks: Track[]; onDone: () => void; onBack: () => void }) {
-  const ids = accountSongs(tracks).map((t) => t.videoId);
-  const options = usePlaylistOptions(ids[0] ?? '', ids.length > 0);
-  const add = useAddToPlaylist();
-  return (
-    <>
-      <MenuItem icon={<ChevronLeft size={14} />} onSelect={onBack}>
-        Back
-      </MenuItem>
-      <MenuSeparator />
-      <MenuHeader>Add {songs(ids.length)} to Playlist</MenuHeader>
-      {options.isPending && (
-        <MenuItem disabled onSelect={() => {}}>
-          Loading…
-        </MenuItem>
-      )}
-      {options.isError && (
-        <MenuItem disabled onSelect={() => {}}>
-          Couldn’t load your playlists
-        </MenuItem>
-      )}
-      {options.data?.length === 0 && (
-        <MenuItem disabled onSelect={() => {}}>
-          No playlists yet
-        </MenuItem>
-      )}
-      {options.data?.map((option) => (
-        <MenuItem
-          key={option.playlistId}
-          onSelect={() => {
-            add.mutate(
-              { playlistId: option.playlistId, videoIds: ids },
-              {
-                onSuccess: () => toast(`Added ${songs(ids.length)} to ${option.title}`),
-                onError: () => toast(`Couldn’t add them to ${option.title}`),
-              },
-            );
-            onDone();
-          }}
-        >
-          {option.title}
-        </MenuItem>
-      ))}
-    </>
-  );
 }
 
 /**
@@ -90,12 +47,14 @@ export function TracksMenuItems({ tracks, source, onClose }: { tracks: Track[]; 
   const remove = useRemoveFromPlaylist();
   const done = () => (onClose(), clearTrackSelection());
 
-  if (view === 'playlists') return <PlaylistChoices tracks={tracks} onBack={() => setView('main')} onDone={done} />;
+  if (view === 'playlists') return <PlaylistPicker tracks={tracks} onBack={() => setView('main')} onDone={done} />;
 
   const { playNext, addToQueue } = usePlayer.getState();
   const context = { source: source ?? { title: songs(tracks.length), type: 'other' as const } };
   const account = accountSongs(tracks);
-  const removable = signedIn ? commonRemoval(tracks) : null;
+  // This computer's playlists are always the listener's to edit; YouTube's only signed in.
+  const common = commonRemoval(tracks);
+  const removable = common && (signedIn || isLocalPlaylistId(common)) ? common : null;
   const downloadable = tracks.some((t) => !isLocalMusicKey(t.videoId));
 
   return (
@@ -113,12 +72,10 @@ export function TracksMenuItems({ tracks, source, onClose }: { tracks: Track[]; 
       <MenuItem icon={<PlayLastIcon size={17} />} onSelect={() => (done(), addToQueue(tracks), toast(`Added ${songs(tracks.length)} to the queue`))}>
         Add to queue
       </MenuItem>
-      {(signedIn && account.length > 0) || removable ? <MenuSeparator /> : null}
-      {signedIn && account.length > 0 && (
-        <MenuItem icon={<AddToPlaylistIcon size={17} />} trailing={<ChevronRight size={14} />} onSelect={() => setView('playlists')}>
-          Add to playlist
-        </MenuItem>
-      )}
+      <MenuSeparator />
+      <MenuItem icon={<AddToPlaylistIcon size={17} />} trailing={<ChevronRight size={14} />} onSelect={() => setView('playlists')}>
+        Add to playlist
+      </MenuItem>
       {signedIn && account.length > 0 && (
         <MenuItem
           icon={<LikeIcon size={17} />}
@@ -163,6 +120,17 @@ export function TracksMenuItems({ tracks, source, onClose }: { tracks: Track[]; 
             }}
           >
             Download
+          </MenuItem>
+        </>
+      )}
+      {tracks.every((t) => isLocalMusicKey(t.videoId)) && (
+        <>
+          <MenuSeparator />
+          <MenuItem
+            icon={<AlbumIcon size={17} />}
+            onSelect={() => (done(), openCollectionDialog({ kind: 'album', id: null, trackIds: tracks.map((t) => t.videoId) }))}
+          >
+            New Album from These Songs…
           </MenuItem>
         </>
       )}
