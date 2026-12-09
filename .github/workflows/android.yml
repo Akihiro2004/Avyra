@@ -33,4 +33,11 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests and build development APK
-        run: ./gradlew --no-daemon testProdReleaseUnitTest assembleDevDebug
+        # The runner has 4 cores and 16 GB. The Kotlin daemon inherits the 4 GB
+        # Gradle heap and runs out compiling the tv variants side by side, so
+        # give it its own 6 GB and cap concurrent workers. Local builds keep
+        # gradle.properties as is.
+        run: >
+          ./gradlew --no-daemon --max-workers=2
+          -Pkotlin.daemon.jvmargs="-Xmx6g -XX:+UseParallelGC"
+          testProdReleaseUnitTest assembleDevDebug
