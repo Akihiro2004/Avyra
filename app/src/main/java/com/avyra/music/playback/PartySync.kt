@@ -192,6 +192,14 @@ class PartySync(
 
     fun start() {
         jobs += scope.launch {
+            // Turned down by the server: back in step with the party now,
+            // rather than after the quiet window runs out.
+            ListenTogether.refusals.collect {
+                reconcileQuietUntilMs = 0L
+                reconcile()
+            }
+        }
+        jobs += scope.launch {
             ListenTogether.state
                 // A new state, or leaving/joining. Not every field: this exists
                 // to react promptly to a control, and the round-trip counter
@@ -256,7 +264,9 @@ class PartySync(
         // business. [publish] works by diffing this player against the party's
         // state, so without this an unrelated intent arriving later would read
         // a locally paused player as a pause to send to everybody.
-        if (party.controlsLocked) return
+        // A listen-only guest; one with some permissions publishes, and the
+        // server turns down whatever the host hasn't allowed (see [start]).
+        if (!party.mayControlAnything) return
         // Whatever the user just pressed, they want this device in the party
         // again — so it follows from here, and this one publish is a catch-up
         // rather than a control. See [focusLost].
@@ -836,6 +846,8 @@ class PartySync(
                 ListenTogether.setTrack(track, position, wantsPlaying)
                 playbackControls++
             }
+            // Their own pause or seek stays on this device (the locked transport path).
+            !party.permissions.playback -> Unit
             party.playback.isPlaying != wantsPlaying -> {
                 if (wantsPlaying) ListenTogether.play(position) else ListenTogether.pause(position)
                 playbackControls++

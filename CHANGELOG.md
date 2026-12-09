@@ -2,6 +2,37 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.11
+
+Listen together, rebuilt: easy to reach, simpler to read, and the host decides what each person can do.
+
+### Added
+
+- Choose what guests can do. **Listen** (only the host changes the music), **Add songs** (guests add to the queue), **DJ** (everyone can play, skip and pick what's next), or **Custom**: play and pause, skip, add songs, edit the queue, and play something new (a song, album or playlist) each switch on or off.
+- Give one person their own access. Tap ⋯ beside their name: same as everyone, Listen, Add songs, DJ or a custom set, just for them. Make someone else the host, or remove them, from the same menu.
+- **Lock party** stops new people joining; anyone already in can still rejoin.
+- **End for everyone** closes the party for the whole room, not just you.
+- Every queued song shows who added it (or AutoPlay), and Now Playing shows who started the song.
+- Guests see **What you can do**, and pressing something the host hasn't allowed says so instead of silently snapping back.
+- Desktop: a **Listen together** button in the player bar (or press **J**) opens the party beside the music, with the code, what's playing, who's here and recent activity. **Start Listen Together** / **Open Listen Together** is in the player's ⋯ and right-click menus too, and the full page is under **Listen together** in the sidebar.
+- Pick what guests can do when you start a party, on the phone and the desktop.
+
+### Changed
+
+- Listen together, redesigned on the phone and the desktop: the code to share up top, then what's playing and up next, the people in the party with what each can do, then the host's settings (guest access, AutoPlay, lock, party size).
+
+### Fixed
+
+- Desktop: joining or starting a party no longer sits on "Reconnecting…". The party server has to be updated for this (the desktop app signs in to the live connection in a way older servers refused); if it still happens, the app now says the server needs updating instead of retrying forever.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.11.exe`. Avyra 1.1.10 for Windows updates itself from Settings → Updates.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.11-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.10
 
 Pick several songs at once, on the phone and the desktop app.

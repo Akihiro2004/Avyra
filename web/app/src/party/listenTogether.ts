@@ -1,17 +1,22 @@
 import { create } from 'zustand';
+import { toast } from '@/state/toast';
 import { config } from '@/config';
 import { ytAuthSnapshot } from '@/extension/useYtAuth';
 import { ServerClock } from './clock';
 import { cleanCode, CODE_LENGTH, sanitizeServerUrl } from './invite';
 import {
+  ALL_PERMISSIONS,
   EMPTY_PLAYBACK,
   EMPTY_QUEUE,
   memberOf,
+  permissionsOf,
   playbackOf,
   queueOf,
   snapshotOf,
   type JoinRequest,
   type PartyActivity,
+  type PartyCapability,
+  type PartyPermissions,
   type PartyMember,
   type PartyMembership,
   type PartyPlayback,
@@ -55,6 +60,10 @@ export interface PartyState {
   members: PartyMember[];
   maxMembers: number;
   hostOnlyControl: boolean;
+  /** What guests without their own set may do. */
+  guestPermissions: PartyPermissions;
+  /** No new devices may join. */
+  locked: boolean;
   playback: PartyPlayback;
   /** Held apart from [playback] because it arrives apart; replaced only when it changed. */
   queue: PartyQueue;
@@ -75,6 +84,8 @@ const IDLE: PartyState = {
   members: [],
   maxMembers: 5,
   hostOnlyControl: false,
+  guestPermissions: ALL_PERMISSIONS,
+  locked: false,
   playback: EMPTY_PLAYBACK,
   queue: EMPTY_QUEUE,
   connection: 'offline',
@@ -87,9 +98,24 @@ const IDLE: PartyState = {
 
 export const useParty = create<PartyState>()(() => IDLE);
 
-/** True for a listener in a party whose host has taken control of it. */
+/** Whether this device may do [capability] in its party (always, outside one). */
+export function can(capability: PartyCapability, state: PartyState = useParty.getState()): boolean {
+  if (!state.code || state.you?.isHost) return true;
+  // An older server only knows the single host-only switch.
+  return !state.hostOnlyControl && (state.you?.permissions[capability] ?? true);
+}
+
+/** Whether this device may change the music at all. */
+export function canControlAnything(state: PartyState = useParty.getState()): boolean {
+  return (['playback', 'skip', 'queue', 'manage', 'playNow'] as const).some((c) => can(c, state));
+}
+
+/**
+ * True for a listener who may not play, pause or seek for the party: their
+ * own pause stays on their own device, and play rejoins the party.
+ */
 export function controlsLocked(state: PartyState = useParty.getState()): boolean {
-  return !!state.code && state.hostOnlyControl && state.you?.isHost !== true;
+  return !!state.code && !can('playback', state);
 }
 
 export class PartyError extends Error {
@@ -200,6 +226,8 @@ function adoptMembership(base: string, membership: PartyMembership): string {
     members: party.members,
     maxMembers: party.maxMembers,
     hostOnlyControl: party.hostOnlyControl,
+    guestPermissions: party.guestPermissions,
+    locked: party.locked,
     playback: party.playback,
     queue: party.queue,
     connection: 'connecting',
@@ -209,13 +237,22 @@ function adoptMembership(base: string, membership: PartyMembership): string {
   return membership.code;
 }
 
-export async function createParty(options: { maxMembers?: number; autoplayEnabled: boolean }): Promise<string> {
+export async function createParty(options: {
+  maxMembers?: number;
+  autoplayEnabled: boolean;
+  guestPermissions?: PartyPermissions;
+}): Promise<string> {
   if (useParty.getState().code) await leaveParty();
   const base = idleServer();
   try {
     const membership = await request<PartyMembership>(`${base}/api/parties`, {
       method: 'POST',
-      body: JSON.stringify({ ...(await identity()), maxMembers: options.maxMembers ?? 5, autoplayEnabled: options.autoplayEnabled }),
+      body: JSON.stringify({
+        ...(await identity()),
+        maxMembers: options.maxMembers ?? 5,
+        autoplayEnabled: options.autoplayEnabled,
+        ...(options.guestPermissions && { guestPermissions: options.guestPermissions }),
+      }),
     });
     return adoptMembership(base, membership);
   } catch (error) {
@@ -356,6 +393,19 @@ export const party = {
   kick: (memberId: string) => control('kick', { memberId }),
   setAutoplay: (enabled: boolean) => control('setAutoplay', { enabled }),
   setHostOnlyControl: (enabled: boolean) => control('setHostOnlyControl', { enabled }),
+  setGuestPermissions: (permissions: PartyPermissions) => control('setGuestPermissions', { permissions }),
+  /** Null puts the guest back on the party's permissions. */
+  setMemberPermissions: (memberId: string, permissions: PartyPermissions | null) =>
+    control('setMemberPermissions', { memberId, permissions }),
+  transferHost: (memberId: string) => control('transferHost', { memberId }),
+  setLocked: (enabled: boolean) => control('setLocked', { enabled }),
+  /** Sends everyone else home, then leaves. */
+  endParty: async () => {
+    control('endParty');
+    // The frame needs a moment on the wire before the socket closes behind it.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await leaveParty();
+  },
 };
 
 // ---- The playhead ------------------------------------------------------------------
@@ -462,6 +512,10 @@ async function checkMembership(): Promise<void> {
       const why = await errorOf(response);
       await leaveParty();
       useParty.setState({ error: why.status === 404 ? 'That party has ended.' : why.message });
+    } else if (response.ok && useParty.getState().connection !== 'live') {
+      // Still a member, yet the live connection is refused: most often a party
+      // server older than this app, which can't read a browser's token.
+      useParty.setState({ error: 'You’re in the party, but its server refuses the live connection. The party server may need updating.' });
     }
   } catch {
     // Unreachable: keep trying.
@@ -501,6 +555,8 @@ function onFrame(text: string): void {
         members: party.members,
         maxMembers: party.maxMembers,
         hostOnlyControl: party.hostOnlyControl,
+        guestPermissions: party.guestPermissions,
+        locked: party.locked,
         playback: party.playback,
         // The one message that always carries the queue: a new arrival has no other way to learn it.
         queue: party.queue,
@@ -537,9 +593,14 @@ function onFrame(text: string): void {
       const maxMembers = typeof frame.maxMembers === 'number' ? frame.maxMembers : state.maxMembers;
       // Absent on an older server: keep what's held, so an upgrade doesn't silently unlock a party.
       const hostOnlyControl = typeof frame.hostOnlyControl === 'boolean' ? frame.hostOnlyControl : state.hostOnlyControl;
-      // The only place a promotion is announced.
+      const guestPermissions = frame.guestPermissions
+        ? permissionsOf(frame.guestPermissions as Partial<PartyPermissions>, state.guestPermissions)
+        : state.guestPermissions;
+      const locked = typeof frame.locked === 'boolean' ? frame.locked : state.locked;
+      // The only place a promotion (or a change of what you may do) is announced.
       const you = (state.you && members.find((m) => m.memberId === state.you!.memberId)) ?? state.you;
-      useParty.setState({ members, maxMembers, hostOnlyControl, you });
+      if (you && state.you && you.isHost && !state.you.isHost) toast('You’re the host now.');
+      useParty.setState({ members, maxMembers, hostOnlyControl, guestPermissions, locked, you });
       break;
     }
     case 'activity': {
@@ -551,18 +612,46 @@ function onFrame(text: string): void {
     }
     case 'error': {
       const reason = String(frame.error ?? '');
-      useParty.setState({ error: typeof frame.message === 'string' ? frame.message : reason });
+      const message = typeof frame.message === 'string' ? frame.message : reason;
+      // A refusal of something just pressed: said where the press was, not on a page nobody's looking at.
+      if (reason === 'not_allowed' || reason === 'host_only') {
+        notifyRefused(message);
+        break;
+      }
+      useParty.setState({ error: message });
       // Terminal: the party no longer knows this device.
       if (reason === 'bad_token' || reason === 'no_such_party') void leaveParty();
       break;
     }
     case 'bye': {
       if (frame.reason === 'kicked' && state.code) recordKick(state.code);
-      const kicked = frame.reason === 'kicked';
-      void leaveParty().then(() => kicked && useParty.setState({ error: 'The host removed you from the party.' }));
+      const why =
+        frame.reason === 'kicked' ? 'The host removed you from the party.' : frame.reason === 'ended' ? 'The host ended the party.' : null;
+      void leaveParty().then(() => {
+        if (!why) return;
+        useParty.setState({ error: why });
+        toast(why);
+      });
       break;
     }
   }
+}
+
+let lastRefusalAt = 0;
+let refusalListener: (() => void) | null = null;
+
+/** partySync stops waiting for the echo of a control the server turned down. */
+export function onRefused(listener: (() => void) | null): void {
+  refusalListener = listener;
+}
+
+function notifyRefused(message: string): void {
+  refusalListener?.();
+  // One press can be refused as several frames (queue, then track): one toast.
+  const now = Date.now();
+  if (now - lastRefusalAt < 1500) return;
+  lastRefusalAt = now;
+  toast(message);
 }
 
 export function messageOf(error: unknown): string {

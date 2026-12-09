@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.avyra.music.data.listentogether.PartyPermissions
 import com.avyra.music.R
 import com.avyra.music.data.listentogether.JamInviteLink
 import com.avyra.music.data.listentogether.ListenTogether
@@ -156,6 +157,7 @@ fun ListenTogetherScreen(
     var failure by remember { mutableStateOf<String?>(null) }
     var nickname by remember { mutableStateOf(ListenTogether.nickname()) }
     var maxMembers by remember { mutableIntStateOf(5) }
+    var guestPreset by remember { mutableStateOf(PartyPermissions.Preset.DJ) }
     var pendingServerSwitchInvite by remember { mutableStateOf<Pair<String, String>?>(null) }
     var sheet by remember { mutableStateOf<PartySheet?>(null) }
 
@@ -364,6 +366,8 @@ fun ListenTogetherScreen(
                     },
                     maxMembers = maxMembers,
                     onMaxMembersChange = { maxMembers = it.coerceIn(2, 10) },
+                    guestPreset = guestPreset,
+                    onGuestPresetChange = { guestPreset = it },
                     busy = busy,
                     enabled = signedIn && ListenTogether.hasServer,
                     error = failure,
@@ -371,7 +375,7 @@ fun ListenTogetherScreen(
                         busy = true
                         failure = null
                         scope.launch {
-                            failure = ListenTogether.createParty(nickname, maxMembers)
+                            failure = ListenTogether.createParty(nickname, maxMembers, PartyPermissions.of(guestPreset))
                                 .exceptionOrNull()?.message
                             busy = false
                             if (failure == null) showInviteAfterCreate()
@@ -504,21 +508,25 @@ fun ListenTogetherScreen(
                 },
             )
         } else {
-            InAParty(
+            PartyCodeCard(
                 state = state,
-                onCopy = { clipboard.setText(AnnotatedString(state.code.orEmpty())) },
+                onCopy = {
+                    clipboard.setText(AnnotatedString(state.code.orEmpty()))
+                    Toast.makeText(context, context.getString(R.string.copy_code), Toast.LENGTH_SHORT).show()
+                },
                 onShare = { sheet = PartySheet.Invite },
-                onShareLink = shareInvite,
-                onLeave = { scope.launch { ListenTogether.leaveParty() } },
-                onSetCapacity = ListenTogether::setMaxMembers,
-                onSetHostOnlyControl = ListenTogether::setHostOnlyControl,
-                onKick = ListenTogether::kick,
             )
-            // Inside the party branch on purpose. A log of who skipped what is
-            // a thing to look back over while a party is running; on the page
-            // that offers to start one it is a list of somebody else's evening,
-            // under a button that has not been pressed yet.
-            PartyActivityList(activity)
+            PartyNowAndNext(state)
+            PartyPeople(state)
+            if (state.you?.isHost == true) PartyHostSettings(state) else PartyYourAccess(state)
+            // Inside the party branch on purpose: a log of who skipped what is
+            // for a party that's running, not for the page offering to start one.
+            PartyActivityFeed(activity)
+            PartyLeaveGroup(
+                state = state,
+                onLeave = { scope.launch { ListenTogether.leaveParty() } },
+                onEnd = { scope.launch { ListenTogether.endParty() } },
+            )
         }
 
         // Only when nothing is covering it. A sheet is a drawer over the bottom
@@ -830,168 +838,8 @@ private fun CodeCell(
     }
 }
 
-@Composable
-private fun InAParty(
-    state: ListenTogether.State,
-    onCopy: () -> Unit,
-    onShare: () -> Unit,
-    onShareLink: () -> Unit,
-    onLeave: () -> Unit,
-    onSetCapacity: (Int) -> Unit,
-    onSetHostOnlyControl: (Boolean) -> Unit,
-    onKick: (String) -> Unit,
-) {
-    SettingsGroup(
-        header = stringResource(R.string.listen_together_code),
-        footer = stringResource(R.string.listen_together_code_footer),
-    ) {
-        Text(
-            text = state.code.orEmpty(),
-            style = MaterialTheme.typography.displaySmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-            // Wide tracking because this is a string to be read out loud and
-            // typed by somebody else, not a word to be scanned.
-            letterSpacing = 8.sp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 18.dp, bottom = 14.dp),
-        )
-        RowDivider()
-        SettingsRow(
-            icon = SfIcons.ContentCopy,
-            title = stringResource(R.string.copy_code),
-            onClick = onCopy,
-        )
-        RowDivider()
-        SettingsRow(
-            icon = SfIcons.Share,
-            title = stringResource(R.string.share),
-            onClick = onShare,
-        )
-    }
 
-    NowPlayingInTheParty(state)
 
-    SettingsGroup(
-        header = stringResource(
-            R.string.listen_together_listening,
-            state.members.size,
-            state.maxMembers,
-        ),
-        footer = stringResource(R.string.listen_together_members_footer, state.maxMembers),
-    ) {
-        if (state.you?.isHost == true) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = ROW_INSET, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        stringResource(R.string.listen_together_party_size),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(stringResource(R.string.listen_together_host_controls), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TextButton(onClick = { onSetCapacity(state.maxMembers - 1) }, enabled = state.maxMembers > maxOf(2, state.members.size)) { Text("−", color = MaterialTheme.colorScheme.onSurface) }
-                Text("${state.maxMembers}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.width(28.dp), textAlign = TextAlign.Center)
-                TextButton(onClick = { onSetCapacity(state.maxMembers + 1) }, enabled = state.maxMembers < 10) { Text("+", color = MaterialTheme.colorScheme.onSurface) }
-            }
-            RowDivider()
-            SettingsRow(
-                icon = SfIcons.Lock,
-                title = stringResource(R.string.listen_together_host_only),
-                subtitle = stringResource(R.string.listen_together_host_only_subtitle),
-                trailing = {
-                    IosSwitch(
-                        checked = state.hostOnlyControl,
-                        onCheckedChange = onSetHostOnlyControl,
-                    )
-                },
-                onClick = { onSetHostOnlyControl(!state.hostOnlyControl) },
-            )
-            RowDivider()
-        }
-        state.members.forEachIndexed { index, member ->
-            if (index > 0) RowDivider()
-            MemberRow(member = member, isYou = member.memberId == state.you?.memberId, canKick = state.you?.isHost == true && !member.isHost, onKick = { onKick(member.memberId) })
-        }
-    }
-
-    SettingsGroup {
-        SettingsRow(
-            icon = SfIcons.Logout,
-            title = stringResource(R.string.listen_together_leave),
-            subtitle = stringResource(R.string.listen_together_leave_subtitle),
-            onClick = onLeave,
-        )
-    }
-}
-
-/**
- * What the party is playing, and where its playhead is right now.
- *
- * The position is recomputed on a tick rather than read out of the last frame,
- * because that *is* the feature: between server updates each device advances the
- * same anchored position on its own clock, and two phones side by side should
- * show the same number. A value that only moved when a frame arrived would
- * prove nothing.
- */
-@Composable
-private fun NowPlayingInTheParty(state: ListenTogether.State) {
-    val track = state.playback.track
-    var positionMs by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(state.playback.seq, state.playback.isPlaying) {
-        while (true) {
-            positionMs = ListenTogether.partyPositionMs() ?: 0L
-            delay(250)
-        }
-    }
-
-    // Both read before the row is built: they are [stringResource] lookups, and
-    // a composable call belongs at a composable call site rather than buried
-    // inside the string building below it.
-    val connection = connectionLine(state)
-    val nothingPlaying = stringResource(R.string.listen_together_nothing_playing)
-
-    SettingsGroup(header = stringResource(R.string.listen_together_now_playing)) {
-        SettingsRow(
-            icon = SfIcons.MusicNote,
-            title = track?.title?.takeIf { it.isNotBlank() } ?: nothingPlaying,
-            subtitle = if (track == null) {
-                connection
-            } else {
-                buildString {
-                    if (track.artist.isNotBlank()) {
-                        append(track.artist)
-                        append(" · ")
-                    }
-                    append(elapsed(positionMs))
-                    track.durationMs?.let {
-                        append(" / ")
-                        append(elapsed(it))
-                    }
-                    append("\n")
-                    append(connection)
-                }
-            },
-        )
-    }
-}
-
-/** One line saying whether this device is actually keeping up, and how well. */
-@Composable
-private fun connectionLine(state: ListenTogether.State): String = when {
-    state.connection != ListenTogether.Connection.LIVE ->
-        stringResource(R.string.listen_together_reconnecting)
-    // Live, but the clock has not been measured yet — so the position above is
-    // the server's last word on it rather than this device's own reckoning, and
-    // saying so is more use than a spinner.
-    !state.clockSynced -> stringResource(R.string.listen_together_syncing_clock)
-    else -> stringResource(R.string.listen_together_in_sync, state.roundTripMs)
-}
 
 /**
  * This device's own party picture, drawn in the slot the rows around it give
@@ -1017,100 +865,7 @@ private fun PartyAvatar(url: String?, size: Dp = ICON_SIZE) {
     }
 }
 
-@Composable
-private fun MemberRow(member: PartyMember, isYou: Boolean, canKick: Boolean = false, onKick: () -> Unit = {}) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .padding(horizontal = ROW_INSET, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (member.avatarUrl != null) {
-                AsyncImage(
-                    model = member.avatarUrl,
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp).clip(CircleShape),
-                )
-            } else {
-                Text(
-                    text = member.displayName.take(1).uppercase(),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = member.displayName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (isYou) {
-                    Spacer(Modifier.width(8.dp))
-                    Badge(stringResource(R.string.listen_together_you))
-                }
-            }
-            // "Away" rather than "offline": the slot is still theirs, and the
-            // server holds it through a grace period precisely so a tunnel or a
-            // locked screen does not read to everyone else as leaving.
-            if (!member.connected) {
-                Text(
-                    text = stringResource(R.string.listen_together_away),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (member.isHost) {
-            Spacer(Modifier.width(8.dp))
-            Badge(stringResource(R.string.listen_together_host))
-        } else if (canKick) {
-            TextButton(onClick = onKick) { Text(stringResource(R.string.listen_together_remove)) }
-        }
-    }
-}
 
-@Composable
-private fun PartyActivityList(entries: List<PartyActivity>) {
-    if (entries.isEmpty()) return
-    SettingsGroup(
-        header = stringResource(R.string.listen_together_activity),
-        footer = stringResource(R.string.listen_together_activity_footer),
-    ) {
-        val logScroll = rememberScrollState()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(156.dp)
-                .background(MaterialTheme.colorScheme.surface)
-                .verticalScroll(logScroll)
-                .padding(horizontal = ROW_INSET, vertical = 8.dp),
-        ) {
-            entries.forEach { entry ->
-                val timestamp = DateFormat.format("HH:mm:ss", entry.atMs)
-                Text(
-                    text = "[$timestamp] ${entry.by}: ${entry.detail.ifBlank { entry.action }}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun Spinner(modifier: Modifier = Modifier.size(18.dp)) {

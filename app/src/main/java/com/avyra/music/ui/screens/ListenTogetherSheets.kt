@@ -1,5 +1,6 @@
 package com.avyra.music.ui.screens
 
+import com.avyra.music.data.listentogether.PartyPermissions
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -309,6 +310,8 @@ internal fun CreatePartySheet(
     onNicknameChange: (String) -> Unit,
     maxMembers: Int,
     onMaxMembersChange: (Int) -> Unit,
+    guestPreset: PartyPermissions.Preset,
+    onGuestPresetChange: (PartyPermissions.Preset) -> Unit,
     busy: Boolean,
     enabled: Boolean,
     error: String?,
@@ -366,6 +369,29 @@ internal fun CreatePartySheet(
                 onMaxMembersChange(maxMembers + 1)
             }
         }
+        Spacer(Modifier.height(18.dp))
+        // Custom is set up in the party itself, where there are toggles.
+        val presets = listOf(PartyPermissions.Preset.LISTEN, PartyPermissions.Preset.CONTRIBUTE, PartyPermissions.Preset.DJ)
+        Text(
+            stringResource(R.string.listen_together_guests_can),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        com.avyra.music.ui.components.PillSegmentedControl(
+            options = presets.map { stringResource(presetLabel(it)) },
+            selectedIndex = presets.indexOf(guestPreset),
+            onSelect = { onGuestPresetChange(presets[it]) },
+            enabled = enabled,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            stringResource(presetDetail(guestPreset)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Spacer(Modifier.height(24.dp))
         Button(
             onClick = onCreate,

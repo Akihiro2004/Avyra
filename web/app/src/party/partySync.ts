@@ -1,7 +1,17 @@
 import type { Track } from '@/data/music/types';
 import type { QueueTier } from '@/playback/queue/timeline';
 import { getAudio, partyPlayer, setPartyHooks, usePlayer } from '@/state/player';
-import { controlsLocked, msUntilStart, party, partyPositionMs, useParty, type PartyState } from './listenTogether';
+import {
+  can,
+  canControlAnything,
+  controlsLocked,
+  msUntilStart,
+  onRefused,
+  party,
+  partyPositionMs,
+  useParty,
+  type PartyState,
+} from './listenTogether';
 import type { PartyTrack } from './models';
 import { autoplaySupplierId, detectSingleMove, partyQueueIndexOf, partyUpcomingAfter } from './queueReading';
 
@@ -113,7 +123,8 @@ const setAwaiting = (value: boolean): void => {
 
 function onIntent(): void {
   const state = useParty.getState();
-  if (!state.code || controlsLocked(state)) return;
+  // A listen-only guest's player follows the party; nothing it does is sent.
+  if (!state.code || !canControlAnything(state)) return;
   reconcileQuietUntil = performance.now() + INTENT_QUIET_MS;
   // Nothing published yet: no seq to wait for, and someone else's control mustn't clear the window.
   awaitPlaybackSeq = Number.MAX_SAFE_INTEGER;
@@ -174,6 +185,8 @@ function publish(): void {
     // After the queue, never before: a track pointing into a running order nobody has yet plays the wrong song.
     party.setTrack(track, position, wantsPlaying);
     playbackControls++;
+  } else if (!can('playback', state)) {
+    // Their own pause or seek stays on their own device (onLockedTransport).
   } else if (state.playback.isPlaying !== wantsPlaying) {
     if (wantsPlaying) party.play(position);
     else party.pause(position);
@@ -436,6 +449,11 @@ function maybeTopUpAutoplay(): void {
 
 /** Starts following the party; returns the stop. Mounted once, in the shell. */
 export function startPartySync(): () => void {
+  // Turned down: snap back to the party now rather than after the quiet window.
+  onRefused(() => {
+    reconcileQuietUntil = 0;
+    reconcile();
+  });
   setPartyHooks({
     onIntent,
     shouldDeferPlay,
@@ -468,5 +486,6 @@ export function startPartySync(): () => void {
     clearTimeout(publishTimer);
     clearTimeout(startTimer);
     setPartyHooks(null);
+    onRefused(null);
   };
 }

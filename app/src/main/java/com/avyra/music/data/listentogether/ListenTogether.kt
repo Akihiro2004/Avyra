@@ -51,6 +51,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -172,6 +173,10 @@ object ListenTogether {
         val maxMembers: Int = 5,
         /** @see controlsLocked */
         val hostOnlyControl: Boolean = false,
+        /** What guests without their own set may do. */
+        val guestPermissions: PartyPermissions = PartyPermissions.ALL,
+        /** Nobody new may join. */
+        val locked: Boolean = false,
         val playback: PartyPlayback = PartyPlayback(),
         /**
          * Held separately from [playback] because it arrives separately: the
@@ -202,7 +207,23 @@ object ListenTogether {
          * listener mid-party. Everything reading it has to follow.
          */
         val controlsLocked: Boolean
-            get() = inParty && hostOnlyControl && you?.isHost != true
+            get() = inParty && !permissions.playback
+
+        /**
+         * What this device may do in its party: everything outside one, and
+         * everything as host. An older server sends no permissions and only
+         * knows the host-only switch.
+         */
+        val permissions: PartyPermissions
+            get() = when {
+                !inParty || you?.isHost == true -> PartyPermissions.ALL
+                hostOnlyControl -> PartyPermissions.NONE
+                else -> you?.permissions ?: PartyPermissions.ALL
+            }
+
+        /** Whether anything this device does to the music is sent to the party. */
+        val mayControlAnything: Boolean
+            get() = permissions != PartyPermissions.NONE
     }
 
     /** A refusal from the server, carrying the machine-readable half. */
@@ -692,6 +713,12 @@ object ListenTogether {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        // A refusal or a removal, said where the person is (any screen).
+        scope.launch(Dispatchers.Main) {
+            refusals.collect { message ->
+                if (message.isNotBlank()) android.widget.Toast.makeText(appContext, message, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val rawSaved = prefs.getString(KEY_SERVER, null)?.trim().orEmpty()
         val normalizedSaved = when (val res = parseAndNormalizeServerUrl(rawSaved)) {
@@ -815,11 +842,15 @@ object ListenTogether {
 
     // ------------------------------------------------------------ joining --
 
-    suspend fun createParty(nickname: String = nickname(), maxMembers: Int = 5): Result<String> = switchMutex.withLock {
+    suspend fun createParty(
+        nickname: String = nickname(),
+        maxMembers: Int = 5,
+        guestPermissions: PartyPermissions? = null,
+    ): Result<String> = switchMutex.withLock {
         val primary = effectiveIdleServerBase()
         val primaryNormalized = resolveHttpBase(primary)
         val attempt = runCatching {
-            doCreateOnServer(primaryNormalized, nickname, maxMembers)
+            doCreateOnServer(primaryNormalized, nickname, maxMembers, guestPermissions)
         }
 
         if (attempt.isSuccess) {
@@ -832,7 +863,7 @@ object ListenTogether {
             Log.w(TAG, "createParty failed on custom server, falling back to default: ${redact(failure.message)}")
             val fallbackNormalized = resolveHttpBase(defaultServer)
             val fallbackAttempt = runCatching {
-                doCreateOnServer(fallbackNormalized, nickname, maxMembers)
+                doCreateOnServer(fallbackNormalized, nickname, maxMembers, guestPermissions)
             }
             if (fallbackAttempt.isSuccess) {
                 return@withLock Result.success(fallbackAttempt.getOrThrow())
@@ -846,7 +877,12 @@ object ListenTogether {
         Result.failure(failure)
     }
 
-    private suspend fun doCreateOnServer(serverBase: String, nickname: String, maxMembers: Int): String {
+    private suspend fun doCreateOnServer(
+        serverBase: String,
+        nickname: String,
+        maxMembers: Int,
+        guestPermissions: PartyPermissions? = null,
+    ): String {
         val who = identity(nickname, serverBase) ?: throw PartyException("not_signed_in", "Sign in to listen together.")
         if (serverBase.isBlank()) throw PartyException("no_server", "Set the party server address first.")
         val membership = post(
@@ -854,6 +890,7 @@ object ListenTogether {
             JoinRequest(
                 who.userId, who.deviceId, who.name, who.avatar, maxMembers,
                 autoplayEnabled = AppSettings.autoplay.value,
+                guestPermissions = guestPermissions,
             ),
         )
 
@@ -1149,6 +1186,40 @@ object ListenTogether {
     fun setHostOnlyControl(enabled: Boolean) =
         control("setHostOnlyControl") { put("enabled", enabled) }
 
+    /** Host only: what every guest without their own set may do. */
+    fun setGuestPermissions(permissions: PartyPermissions) = control("setGuestPermissions") {
+        put("permissions", json.encodeToJsonElement(PartyPermissions.serializer(), permissions))
+    }
+
+    /** Host only: one guest's own set, or null to put them back on the party's. */
+    fun setMemberPermissions(memberId: String, permissions: PartyPermissions?) = control("setMemberPermissions") {
+        put("memberId", memberId)
+        put("permissions", permissions?.let { json.encodeToJsonElement(PartyPermissions.serializer(), it) } ?: JsonNull)
+    }
+
+    /** Host only: hands the party to [memberId]. */
+    fun transferHost(memberId: String) = control("transferHost") { put("memberId", memberId) }
+
+    /** Host only: stops new devices joining. */
+    fun setLocked(enabled: Boolean) = control("setLocked") { put("enabled", enabled) }
+
+    /** Host only: sends everyone else home, then leaves. */
+    suspend fun endParty() {
+        control("endParty") {}
+        // The frame needs a moment on the wire before the socket closes behind it.
+        kotlinx.coroutines.delay(250)
+        leaveParty()
+    }
+
+    /**
+     * Something this device pressed that the host hasn't allowed, said once
+     * where the press was rather than on a screen nobody is looking at.
+     * PartySync listens to snap the player back at once.
+     */
+    private val _refusals = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val refusals: kotlinx.coroutines.flow.SharedFlow<String> = _refusals
+    private var lastRefusalAtMs = 0L
+
     private fun control(action: String, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) {
         val frame = buildJsonObject {
             put("type", "control")
@@ -1353,6 +1424,9 @@ object ListenTogether {
                     members = party.members,
                     maxMembers = party.maxMembers,
                     hostOnlyControl = party.hostOnlyControl,
+                    guestPermissions = party.guestPermissions
+                        ?: if (party.hostOnlyControl) PartyPermissions.NONE else PartyPermissions.ALL,
+                    locked = party.locked,
                     playback = party.playback,
                     // A snapshot is the one message that carries the queue
                     // unconditionally — a device that has just arrived has no
@@ -1415,11 +1489,17 @@ object ListenTogether {
                 // upgrade mid-party does not silently unlock the party.
                 val hostOnly = frame["hostOnlyControl"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
                     ?: _state.value.hostOnlyControl
+                val guestPermissions = frame["guestPermissions"]?.let {
+                    runCatching { json.decodeFromJsonElement(PartyPermissions.serializer(), it) }.getOrNull()
+                } ?: _state.value.guestPermissions
+                val locked = frame["locked"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: _state.value.locked
                 _state.update { current ->
                     current.copy(
                         members = members,
                         maxMembers = maxMembers,
                         hostOnlyControl = hostOnly,
+                        guestPermissions = guestPermissions,
+                        locked = locked,
                         // This frame is the only place a promotion is ever
                         // announced — the server hands the role to an arbitrary
                         // survivor when a host leaves and says so nowhere else.
@@ -1446,6 +1526,17 @@ object ListenTogether {
                 val reason = frame["error"]?.jsonPrimitive?.content
                 val message = frame["message"]?.jsonPrimitive?.content
                 Log.w(TAG, "party server refused a frame: $reason ${redact(message)}")
+                if (reason == "not_allowed" || reason == "host_only") {
+                    // One press can be refused as several frames (queue, then track): one notice.
+                    val now = System.currentTimeMillis()
+                    if (now - lastRefusalAtMs > 1500 && message != null) {
+                        lastRefusalAtMs = now
+                        _refusals.tryEmit(message)
+                    } else {
+                        _refusals.tryEmit("")
+                    }
+                    return
+                }
                 _state.update { it.copy(error = message) }
                 // These two are terminal, and the reconnect loop cannot learn
                 // that on its own — it would keep dialling a party that no
@@ -1465,10 +1556,22 @@ object ListenTogether {
                 // A removal is the one kind worth remembering: the code goes on
                 // this device's own shut-out list before the state carrying it
                 // is torn down. See [recentKicks].
-                if (frame["reason"]?.jsonPrimitive?.content == "kicked") {
+                val reason = frame["reason"]?.jsonPrimitive?.content
+                if (reason == "kicked") {
                     _state.value.code?.let(::recordKick)
                 }
-                scope.launch { leaveParty() }
+                scope.launch {
+                    leaveParty()
+                    val why = when (reason) {
+                        "kicked" -> "The host removed you from the party."
+                        "ended" -> "The host ended the party."
+                        else -> null
+                    }
+                    if (why != null) {
+                        _state.update { it.copy(error = why) }
+                        _refusals.tryEmit(why)
+                    }
+                }
             }
         }
     }

@@ -14,6 +14,8 @@ import { PillLoader } from '@/components/PillLoader';
 import { TrackMenu } from '@/components/music/TrackMenu';
 import { openContextMenu } from '@/state/contextMenu';
 import { PlayerShortcuts } from '@/components/music/PlayerShortcuts';
+import { PartyButton } from './PartyButton';
+import { can, useParty } from '@/party/listenTogether';
 import { highestArtwork } from '@/lib/artwork';
 import { meshPalette } from '@/lib/meshPalette';
 import { usePlayer } from '@/state/player';
@@ -36,6 +38,8 @@ const fading = `${action} ${fadeForVolume}`;
 export function PlayerBar() {
   const sidePanel = useUi((s) => s.sidePanel);
   const toggleSidePanel = useUi((s) => s.toggleSidePanel);
+  // A party guest the host hasn't let skip (the song still moves on by itself).
+  const maySkip = useParty((s) => can('skip', s));
   const fullScreenPhase = useUi((s) => s.fullScreenPhase);
   const setFullScreen = useUi((s) => s.setFullScreen);
   const hasTrack = usePlayer((s) => s.nowPlaying !== null);
@@ -194,7 +198,7 @@ export function PlayerBar() {
           <div className="flex items-center gap-1.5">
             <button
               className={transport}
-              disabled={!hasTrack}
+              disabled={!hasTrack || !maySkip}
               aria-label="Previous"
               onClick={previous}
             >
@@ -205,7 +209,7 @@ export function PlayerBar() {
             </button>
             <button
               className={transport}
-              disabled={!hasTrack || !hasNext}
+              disabled={!hasTrack || !hasNext || !maySkip}
               aria-label="Next"
               onClick={next}
             >
@@ -254,6 +258,7 @@ export function PlayerBar() {
           <button className={fading} aria-label="Lyrics" aria-pressed={sidePanel === 'lyrics'} onClick={() => toggleSidePanel('lyrics')}>
             {sidePanel === 'lyrics' ? <LyricsActiveIcon size={18} /> : <LyricsIcon size={18} />}
           </button>
+          <PartyButton className={`${fading} @max-[460px]:hidden`} />
           <button
             className={`${fading} @max-[400px]:hidden`}
             aria-label="Up Next"

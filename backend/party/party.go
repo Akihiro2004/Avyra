@@ -36,6 +36,9 @@ type Track struct {
 	ThumbnailUrl *string `json:"thumbnailUrl,omitempty"`
 	DurationMs   *int64  `json:"durationMs,omitempty"`
 	FromAutoplay bool    `json:"fromAutoplay"`
+	// Who queued it; set by the server, never taken from a client.
+	AddedBy     *string `json:"addedBy,omitempty"`
+	AddedByName *string `json:"addedByName,omitempty"`
 }
 
 func TrackFromWire(raw map[string]interface{}) *Track {
@@ -504,6 +507,8 @@ type Member struct {
 	ControlBudgetAtMs int64   `json:"-"`
 	FrameBudget       float64 `json:"-"`
 	FrameBudgetAtMs   int64   `json:"-"`
+	// Permissions is this guest's own set; nil follows the party's.
+	Permissions *Permissions `json:"-"`
 }
 
 func (m *Member) ToWire() map[string]interface{} {
@@ -526,16 +531,18 @@ type Party struct {
 	Members    map[string]*Member
 	Playback   *PlaybackState
 	MaxMembers int
-	// HostOnlyControl restricts every playback and queue action to the host.
+	// GuestPermissions is what every guest without their own set may do.
 	//
 	// Deliberately on Party rather than on PlaybackState: it changes rarely and
 	// PlaybackState.ToWire rides the heartbeat to every device every few
 	// seconds. It travels with MaxMembers on the members frame instead, which
 	// is only sent when something about the membership actually changes.
-	HostOnlyControl bool
-	CreatedAtMs     int64
-	TouchedAtMs     int64
-	EmptySinceMs    *int64
+	GuestPermissions Permissions
+	// Locked stops new devices joining.
+	Locked       bool
+	CreatedAtMs  int64
+	TouchedAtMs  int64
+	EmptySinceMs *int64
 }
 
 func NewParty(code string) *Party {
@@ -549,13 +556,16 @@ func NewPartyWithMaxMembers(code string, maxMembers int) *Party {
 	now := clock.NowMs()
 	empty := now
 	return &Party{
-		Code:         code,
-		Members:      make(map[string]*Member),
-		Playback:     NewPlaybackState(),
-		MaxMembers:   maxMembers,
-		CreatedAtMs:  now,
-		TouchedAtMs:  now,
-		EmptySinceMs: &empty,
+		Code:       code,
+		Members:    make(map[string]*Member),
+		Playback:   NewPlaybackState(),
+		MaxMembers: maxMembers,
+		// Anyone may do anything until the host says otherwise: how the
+		// feature shipped, and still the default.
+		GuestPermissions: AllPermissions,
+		CreatedAtMs:      now,
+		TouchedAtMs:      now,
+		EmptySinceMs:     &empty,
 	}
 }
 
@@ -609,6 +619,9 @@ func (p *Party) Join(userId, deviceId, displayName string, avatarUrl *string, re
 		}
 	}
 
+	if p.Locked {
+		return nil, NewPartyError(403, "party_locked", "The host has locked this party.")
+	}
 	if len(p.Members) >= p.MaxMembers {
 		return nil, NewPartyError(409, "party_full", fmt.Sprintf("This party is full (%d devices).", p.MaxMembers))
 	}
@@ -649,29 +662,39 @@ func (p *Party) SetMaxMembers(member *Member, maxMembers int) error {
 	return nil
 }
 
-// SetHostOnlyControl restricts the music to the host, or hands it back to
-// everyone. Host-only, like SetMaxMembers: a listener who could turn this off
-// is not restricted by it.
+// SetHostOnlyControl is the old single switch, for clients that predate
+// permissions: on, guests may only listen; off, they may do anything. Either
+// way every guest goes back to the party's set.
 func (p *Party) SetHostOnlyControl(member *Member, enabled bool) error {
-	if !member.IsHost {
-		return NewPartyError(403, "host_only", "Only the host can change who controls the music.")
+	perms := AllPermissions
+	if enabled {
+		perms = NoPermissions
 	}
-	if p.HostOnlyControl == enabled {
-		return nil
+	if err := p.SetGuestPermissions(member, perms); err != nil {
+		return err
 	}
-	p.HostOnlyControl = enabled
-	p.Touch()
+	for _, m := range p.Members {
+		m.Permissions = nil
+	}
 	return nil
 }
 
-// MayControl reports whether this member is allowed to drive playback and the
-// queue right now.
-//
-// The host always may. Everyone else may until the host says otherwise — which
-// is the behaviour this feature shipped with and stays the default for a party
-// that never touches the setting.
-func (p *Party) MayControl(member *Member) bool {
-	return !p.HostOnlyControl || member.IsHost
+// MemberToWire is a member as the apps see it, with what they may do.
+func (p *Party) MemberToWire(m *Member) map[string]interface{} {
+	wire := m.ToWire()
+	wire["permissions"] = p.PermissionsOf(m)
+	wire["customPermissions"] = m.Permissions != nil && !m.IsHost
+	return wire
+}
+
+// SettingsToWire is the party's own settings, sent with its members.
+func (p *Party) SettingsToWire() map[string]interface{} {
+	return map[string]interface{}{
+		"maxMembers":       p.MaxMembers,
+		"hostOnlyControl":  p.HostOnlyControl(),
+		"guestPermissions": p.GuestPermissions,
+		"locked":           p.Locked,
+	}
 }
 
 func (p *Party) Authenticate(token string) (*Member, error) {
@@ -692,6 +715,7 @@ func (p *Party) Remove(memberId string) *Member {
 	if m.IsHost && len(p.Members) > 0 {
 		for _, next := range p.Members {
 			next.IsHost = true
+			next.Permissions = nil
 			break
 		}
 	}
@@ -793,19 +817,17 @@ func (p *Party) ToWire() map[string]interface{} {
 
 	membersWire := make([]map[string]interface{}, 0, len(membersList))
 	for _, m := range membersList {
-		membersWire = append(membersWire, m.ToWire())
+		membersWire = append(membersWire, p.MemberToWire(m))
 	}
 
-	return map[string]interface{}{
-		"code":            p.Code,
-		"createdAtMs":     p.CreatedAtMs,
-		"maxMembers":      p.MaxMembers,
-		"hostOnlyControl": p.HostOnlyControl,
-		"members":         membersWire,
-		"playback":        p.Playback.ToWire(now),
-		"queue":           p.Playback.QueueToWire(),
-		"serverMs":        now,
-	}
+	wire := p.SettingsToWire()
+	wire["code"] = p.Code
+	wire["createdAtMs"] = p.CreatedAtMs
+	wire["members"] = membersWire
+	wire["playback"] = p.Playback.ToWire(now)
+	wire["queue"] = p.Playback.QueueToWire()
+	wire["serverMs"] = now
+	return wire
 }
 
 // PartyStore holds all live parties in process memory.

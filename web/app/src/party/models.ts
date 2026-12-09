@@ -13,6 +13,50 @@ export interface PartyTrack {
   durationMs: number | null;
   /** Preserves the queue's shared manual/AutoPlay boundary. */
   fromAutoplay: boolean;
+  /** Who queued it (server-set); null for AutoPlay and older servers. */
+  addedBy?: string | null;
+  addedByName?: string | null;
+}
+
+/** What a guest may do to the music (party/permissions.go). The host may always do everything. */
+export interface PartyPermissions {
+  playback: boolean;
+  skip: boolean;
+  queue: boolean;
+  manage: boolean;
+  playNow: boolean;
+}
+
+export type PartyCapability = keyof PartyPermissions;
+
+export const ALL_PERMISSIONS: PartyPermissions = { playback: true, skip: true, queue: true, manage: true, playNow: true };
+export const NO_PERMISSIONS: PartyPermissions = { playback: false, skip: false, queue: false, manage: false, playNow: false };
+
+/** The three shapes most parties want, and "custom" for anything else. */
+export const PERMISSION_PRESETS = {
+  listen: NO_PERMISSIONS,
+  contribute: { ...NO_PERMISSIONS, queue: true },
+  dj: ALL_PERMISSIONS,
+} as const;
+
+export type PermissionPreset = keyof typeof PERMISSION_PRESETS | 'custom';
+
+export function presetOf(p: PartyPermissions): PermissionPreset {
+  for (const [name, preset] of Object.entries(PERMISSION_PRESETS)) {
+    if ((Object.keys(preset) as PartyCapability[]).every((k) => preset[k] === p[k])) return name as PermissionPreset;
+  }
+  return 'custom';
+}
+
+export function permissionsOf(raw: Partial<PartyPermissions> | null | undefined, fallback: PartyPermissions): PartyPermissions {
+  if (!raw) return fallback;
+  return {
+    playback: !!raw.playback,
+    skip: !!raw.skip,
+    queue: !!raw.queue,
+    manage: !!raw.manage,
+    playNow: !!raw.playNow,
+  };
 }
 
 export interface PartyMember {
@@ -25,6 +69,10 @@ export interface PartyMember {
   connected: boolean;
   joinedAtMs: number;
   lastSeenMs: number;
+  /** What they may do right now (everything for the host). */
+  permissions: PartyPermissions;
+  /** The host gave them their own set rather than the party's. */
+  customPermissions: boolean;
 }
 
 /**
@@ -61,6 +109,8 @@ export interface PartySnapshot {
   createdAtMs: number;
   maxMembers: number;
   hostOnlyControl: boolean;
+  guestPermissions: PartyPermissions;
+  locked: boolean;
   members: PartyMember[];
   playback: PartyPlayback;
   queue: PartyQueue;
@@ -73,6 +123,7 @@ export interface PartyPreview {
   memberCount: number;
   maxMembers: number;
   isFull: boolean;
+  locked?: boolean;
   members: { displayName: string; avatarUrl: string | null; isHost: boolean }[];
 }
 
@@ -99,6 +150,7 @@ export interface JoinRequest {
   avatarUrl?: string | null;
   maxMembers?: number;
   autoplayEnabled?: boolean;
+  guestPermissions?: PartyPermissions;
 }
 
 export const EMPTY_PLAYBACK: PartyPlayback = {
@@ -137,6 +189,8 @@ export function trackOf(raw: Partial<PartyTrack>): PartyTrack {
     thumbnailUrl: raw.thumbnailUrl ?? null,
     durationMs: raw.durationMs ?? null,
     fromAutoplay: raw.fromAutoplay ?? false,
+    addedBy: raw.addedBy ?? null,
+    addedByName: raw.addedByName ?? null,
   };
 }
 
@@ -150,6 +204,9 @@ export function memberOf(raw: Partial<PartyMember>): PartyMember {
     connected: raw.connected ?? false,
     joinedAtMs: raw.joinedAtMs ?? 0,
     lastSeenMs: raw.lastSeenMs ?? 0,
+    // An older server sends none: the host may do anything, and so, then, may everyone.
+    permissions: raw.isHost ? ALL_PERMISSIONS : permissionsOf(raw.permissions, ALL_PERMISSIONS),
+    customPermissions: raw.customPermissions ?? false,
   };
 }
 
@@ -159,6 +216,8 @@ export function snapshotOf(raw: Partial<PartySnapshot>): PartySnapshot {
     createdAtMs: raw.createdAtMs ?? 0,
     maxMembers: raw.maxMembers ?? 5,
     hostOnlyControl: raw.hostOnlyControl ?? false,
+    guestPermissions: permissionsOf(raw.guestPermissions, raw.hostOnlyControl ? NO_PERMISSIONS : ALL_PERMISSIONS),
+    locked: raw.locked ?? false,
     members: (raw.members ?? []).map(memberOf),
     playback: playbackOf(raw.playback),
     queue: queueOf(raw.queue),

@@ -32,7 +32,51 @@ data class PartyTrack(
     val durationMs: Long? = null,
     /** Preserves the queue's shared manual/AutoPlay section boundary. */
     val fromAutoplay: Boolean = false,
+    /** Who queued it. Set by the server; null for AutoPlay and on older servers. */
+    val addedBy: String? = null,
+    val addedByName: String? = null,
 )
+
+/**
+ * What a guest may do to the music (backend party/permissions.go). The host
+ * may always do everything; the server enforces this whatever the app shows.
+ */
+@Serializable
+data class PartyPermissions(
+    /** Play, pause and seek. */
+    val playback: Boolean = false,
+    /** Next, previous, jump to a queued song. */
+    val skip: Boolean = false,
+    /** Add songs to the queue. */
+    val queue: Boolean = false,
+    /** Reorder, remove and clear queued songs. */
+    val manage: Boolean = false,
+    /** Play a song, album or playlist right now. */
+    val playNow: Boolean = false,
+) {
+    enum class Preset { LISTEN, CONTRIBUTE, DJ, CUSTOM }
+
+    val preset: Preset
+        get() = when (this) {
+            NONE -> Preset.LISTEN
+            CONTRIBUTE -> Preset.CONTRIBUTE
+            ALL -> Preset.DJ
+            else -> Preset.CUSTOM
+        }
+
+    companion object {
+        val ALL = PartyPermissions(playback = true, skip = true, queue = true, manage = true, playNow = true)
+        val NONE = PartyPermissions()
+        val CONTRIBUTE = PartyPermissions(queue = true)
+
+        fun of(preset: Preset): PartyPermissions? = when (preset) {
+            Preset.LISTEN -> NONE
+            Preset.CONTRIBUTE -> CONTRIBUTE
+            Preset.DJ -> ALL
+            Preset.CUSTOM -> null
+        }
+    }
+}
 
 /** One signed-in device in the party, as every other device sees it. */
 @Serializable
@@ -46,6 +90,13 @@ data class PartyMember(
     val connected: Boolean = false,
     val joinedAtMs: Long = 0,
     val lastSeenMs: Long = 0,
+    /**
+     * What they may do right now. Null from a server that predates
+     * permissions, where anyone may do anything unless the host took control.
+     */
+    val permissions: PartyPermissions? = null,
+    /** The host gave them their own set rather than the party's. */
+    val customPermissions: Boolean = false,
 )
 
 /**
@@ -122,6 +173,10 @@ data class PartySnapshot(
      * the shared free-for-all this feature shipped as, rather than as locked.
      */
     val hostOnlyControl: Boolean = false,
+    /** What guests without their own set may do; null on an older server. */
+    val guestPermissions: PartyPermissions? = null,
+    /** Nobody new may join. */
+    val locked: Boolean = false,
     val members: List<PartyMember> = emptyList(),
     val playback: PartyPlayback = PartyPlayback(),
     val queue: PartyQueue = PartyQueue(),
@@ -142,6 +197,7 @@ data class PartyPreview(
     val memberCount: Int = 0,
     val maxMembers: Int = 5,
     val isFull: Boolean = false,
+    val locked: Boolean = false,
     val members: List<PartyPreviewMember> = emptyList(),
 )
 
@@ -179,6 +235,8 @@ data class JoinRequest(
     val avatarUrl: String? = null,
     val maxMembers: Int? = null,
     val autoplayEnabled: Boolean? = null,
+    /** Create only: what guests may do from the start. */
+    val guestPermissions: PartyPermissions? = null,
 )
 
 @Serializable

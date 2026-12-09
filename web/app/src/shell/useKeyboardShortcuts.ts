@@ -99,6 +99,14 @@ export function useKeyboardShortcuts() {
           }
           return ui.toggleSidePanel('lyrics');
         }
+        if (key === 'j') {
+          // J for jam: Listen Together beside the music.
+          if (closestMatch(event.target, '[role="menu"], [role="dialog"]:not([data-full-screen]), [role="alertdialog"]')) return;
+          event.preventDefault();
+          const ui = useUi.getState();
+          if (ui.fullScreen) ui.setFullScreen(false);
+          return ui.toggleSidePanel('party');
+        }
       }
 
       if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey) {

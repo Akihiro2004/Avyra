@@ -43,25 +43,25 @@ const (
 	ActionSetMaxMembers      = "setMaxMembers"
 	ActionSetAutoplay        = "setAutoplay"
 	ActionSetHostOnlyControl = "setHostOnlyControl"
+	// Host only (party.Required):
+	ActionSetGuestPermissions  = "setGuestPermissions"
+	ActionSetMemberPermissions = "setMemberPermissions"
+	ActionTransferHost         = "transferHost"
+	ActionSetLocked            = "setLocked"
+	ActionEndParty             = "endParty"
 )
 
-// ControlActions are the actions a party's HostOnlyControl setting restricts to
-// the host. Membership actions are not here: kick and setMaxMembers are already
-// host-only unconditionally, and setHostOnlyControl has to stay reachable by
-// the host to be turned back off.
-var ControlActions = map[string]bool{
-	ActionPlay:        true,
-	ActionPause:       true,
-	ActionSeek:        true,
-	ActionSetTrack:    true,
-	ActionSetQueue:    true,
-	ActionQueueAdd:    true,
-	ActionQueueRemove: true,
-	ActionQueueClear:  true,
-	ActionQueueMove:   true,
-	ActionNext:        true,
-	ActionPrevious:    true,
-	ActionSetAutoplay: true,
+// MembershipActions change who is in the party or what they may do; the
+// members frame goes out again after any of them.
+var MembershipActions = map[string]bool{
+	ActionKick:                 true,
+	ActionSetMaxMembers:        true,
+	ActionSetHostOnlyControl:   true,
+	ActionSetGuestPermissions:  true,
+	ActionSetMemberPermissions: true,
+	ActionTransferHost:         true,
+	ActionSetLocked:            true,
+	ActionEndParty:             true,
 }
 
 // JoinRequest is the identity submitted when creating or joining a party.
@@ -72,6 +72,8 @@ type JoinRequest struct {
 	AvatarUrl       *string `json:"avatarUrl,omitempty"`
 	MaxMembers      *int    `json:"maxMembers,omitempty"`
 	AutoplayEnabled *bool   `json:"autoplayEnabled,omitempty"`
+	// Create only: what guests may do from the start ({"playback": true, ...}).
+	GuestPermissions map[string]interface{} `json:"guestPermissions,omitempty"`
 }
 
 // Validate ensures all required identity fields are present and safe.

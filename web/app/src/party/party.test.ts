@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { ServerClock } from './clock';
 import { cleanCode, inviteOrigin, inviteUrl, parseInvite } from './invite';
-import { EMPTY_PLAYBACK, type PartyMember, type PartyQueue, type PartyTrack } from './models';
+import {
+  ALL_PERMISSIONS,
+  EMPTY_PLAYBACK,
+  memberOf,
+  NO_PERMISSIONS,
+  PERMISSION_PRESETS,
+  presetOf,
+  snapshotOf,
+  type PartyMember,
+  type PartyQueue,
+  type PartyTrack,
+} from './models';
 import { autoplaySupplierId, detectSingleMove, partyQueueIndexOf, partyUpcomingAfter } from './queueReading';
 
 // ServerClockTest.kt, case for case.
@@ -125,5 +136,24 @@ describe('invites', () => {
     expect(inviteOrigin('http://10.0.0.2:8080')).toBe('');
     expect(inviteOrigin('https://Party.Example.com/')).toBe('https://party.example.com');
     expect(inviteUrl('AB12CD', 'https://jam.example.com/')).toBe('https://jam.example.com/invite/AB12CD');
+  });
+});
+
+describe('permissions', () => {
+  it('reads presets and custom sets', () => {
+    expect(presetOf(PERMISSION_PRESETS.listen)).toBe('listen');
+    expect(presetOf({ ...NO_PERMISSIONS, queue: true })).toBe('contribute');
+    expect(presetOf(ALL_PERMISSIONS)).toBe('dj');
+    expect(presetOf({ ...NO_PERMISSIONS, skip: true })).toBe('custom');
+  });
+
+  it('treats an older server as everyone-may, unless host-only is on', () => {
+    expect(memberOf({ memberId: 'a' }).permissions).toEqual(ALL_PERMISSIONS);
+    expect(snapshotOf({ hostOnlyControl: true }).guestPermissions).toEqual(NO_PERMISSIONS);
+    expect(snapshotOf({}).guestPermissions).toEqual(ALL_PERMISSIONS);
+  });
+
+  it('gives the host everything whatever the wire says', () => {
+    expect(memberOf({ memberId: 'h', isHost: true, permissions: NO_PERMISSIONS }).permissions).toEqual(ALL_PERMISSIONS);
   });
 });

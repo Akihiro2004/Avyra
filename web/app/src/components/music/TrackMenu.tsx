@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Minus, MoreHorizontal, Plus, SlidersHorizontal } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, MoreHorizontal, Plus, SlidersHorizontal, Users } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import {
@@ -341,6 +341,32 @@ function copyLog(track: Track) {
   void copyText(text.join('\n'), `Copied ${lines.length} log line${lines.length === 1 ? '' : 's'}`);
 }
 
+/** Listen Together from the song that's playing: beside the music on a wide window, its page on a narrow one. */
+function ListenTogetherItem({ onClose }: { onClose: () => void }) {
+  const code = useParty((s) => s.code);
+  const count = useParty((s) => s.members.length);
+  const navigate = useNavigate();
+  return (
+    <MenuItem
+      icon={<Users size={17} />}
+      description={code ? `Party ${code} · ${count} listening` : 'Listen in sync with friends'}
+      onSelect={() => {
+        onClose();
+        const ui = useUi.getState();
+        if (window.matchMedia('(max-width: 999px)').matches) {
+          ui.setFullScreen(false);
+          navigate('/listen-together');
+        } else {
+          ui.setFullScreen(false);
+          if (ui.sidePanel !== 'party') ui.toggleSidePanel('party');
+        }
+      }}
+    >
+      {code ? 'Open Listen Together' : 'Start Listen Together'}
+    </MenuItem>
+  );
+}
+
 /** The ⋯ menu's list; also what right-clicking a song shows (shell/ContextMenuHost.tsx). */
 export function TrackMenuItems({
   track,
@@ -458,6 +484,7 @@ export function TrackMenuItems({
       <MenuItem icon={<PlayLastIcon size={17} />} onSelect={() => (onClose(), addToQueue([track]), toast('Added to queue'))}>
         Add to queue
       </MenuItem>
+      {nowPlaying && <ListenTogetherItem onClose={onClose} />}
       {isLocalMusicKey(track.videoId) ? (
         <MenuItem icon={<InfoIcon size={17} />} description="On this computer" onSelect={() => (onClose(), void desktop?.library?.reveal(track.videoId))}>
           Show in folder

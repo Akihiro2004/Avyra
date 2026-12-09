@@ -344,6 +344,9 @@ func handleCreateParty(w http.ResponseWriter, r *http.Request) {
 	if req.AutoplayEnabled != nil {
 		p.Playback.AutoplayEnabled = *req.AutoplayEnabled
 	}
+	if perms, ok := party.PermissionsFromWire(map[string]interface{}(req.GuestPermissions)); ok && req.GuestPermissions != nil {
+		p.GuestPermissions = perms
+	}
 
 	p.Lock()
 	// A brand-new party has no member for this device yet, so there is nothing
@@ -360,7 +363,7 @@ func handleCreateParty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	partyWire := p.ToWire()
-	youWire := m.ToWire()
+	youWire := p.MemberToWire(m)
 	token := m.Token
 	code := p.Code
 	p.Unlock()
@@ -409,7 +412,7 @@ func handleJoinParty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	partyWire := p.ToWire()
-	youWire := m.ToWire()
+	youWire := p.MemberToWire(m)
 	token := m.Token
 	pCode := p.Code
 	p.Unlock()
@@ -475,6 +478,7 @@ func handlePreviewParty(w http.ResponseWriter, r *http.Request) {
 		"memberCount": len(p.Members),
 		"maxMembers":  p.MaxMembers,
 		"isFull":      len(p.Members) >= p.MaxMembers,
+		"locked":      p.Locked,
 		"members":     members,
 	}
 	p.Unlock()
@@ -874,7 +878,7 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	p.Lock()
 	welcome := map[string]interface{}{
 		"type":     protocol.FrameWelcome,
-		"you":      member.ToWire(),
+		"you":      p.MemberToWire(member),
 		"party":    p.ToWire(),
 		"serverMs": clock.NowMs(),
 	}
@@ -967,9 +971,7 @@ func handleSocketFrame(p *party.Party, member *party.Member, sc *hub.SafeConn, f
 				hubInst.Broadcast(p.Code, queueFrame(p), "")
 			}
 			hubInst.Broadcast(p.Code, stateFrame(p), "")
-			if action == protocol.ActionKick ||
-				action == protocol.ActionSetMaxMembers ||
-				action == protocol.ActionSetHostOnlyControl {
+			if protocol.MembershipActions[action] {
 				hubInst.Broadcast(p.Code, membersFrame(p), "")
 			}
 			hubInst.Broadcast(p.Code, activityFrame(member, action, frame), "")
@@ -988,8 +990,12 @@ func applyControl(p *party.Party, member *party.Member, action string, frame map
 	// next button is a courtesy; this is what actually stops a listener's
 	// device — a stale build, a backgrounded one still echoing an old intent,
 	// or something else entirely — from moving the music for everybody.
-	if protocol.ControlActions[action] && !p.MayControl(member) {
-		return false, "host_only", "Only the host can control the music in this party."
+	if need := p.Required(action, frame); need == party.HostOnly {
+		if !member.IsHost {
+			return false, "host_only", "Only the host can change that."
+		}
+	} else if !p.PermissionsOf(member).Allows(need) {
+		return false, "not_allowed", notAllowedMessage(need)
 	}
 
 	var posPtr *int64
@@ -1033,6 +1039,11 @@ func applyControl(p *party.Party, member *party.Member, action string, frame map
 			qi := int(qIndex)
 			qIndexPtr = &qi
 		}
+		if p.Playback.Track == nil || p.Playback.Track.VideoId != t.VideoId {
+			p.Attribute(member, []*party.Track{t})
+		} else {
+			t.AddedBy, t.AddedByName = p.Playback.Track.AddedBy, p.Playback.Track.AddedByName
+		}
 		p.Playback.SetTrack(&member.MemberId, t, pos, isPlaying, qIndexPtr, &member.DisplayName)
 		return true, "", ""
 
@@ -1050,6 +1061,7 @@ func applyControl(p *party.Party, member *party.Member, action string, frame map
 		if idxNum, ok := frame["queueIndex"].(float64); ok {
 			qIdx = int(idxNum)
 		}
+		p.Attribute(member, tracks)
 		p.Playback.SetQueue(&member.MemberId, tracks, qIdx)
 		return true, "", ""
 
@@ -1068,6 +1080,7 @@ func applyControl(p *party.Party, member *party.Member, action string, frame map
 				}
 			}
 		}
+		p.Attribute(member, tracksToAdd)
 		playNext, _ := frame["playNext"].(bool)
 		ok, reason := p.Playback.AddUpcoming(&member.MemberId, tracksToAdd, playNext)
 		if !ok {
@@ -1159,6 +1172,51 @@ func applyControl(p *party.Party, member *party.Member, action string, frame map
 		}
 		return true, "", ""
 
+	case protocol.ActionSetGuestPermissions:
+		perms, ok := party.PermissionsFromWire(frame["permissions"])
+		if !ok {
+			return false, "invalid_permissions", "Choose what guests can do."
+		}
+		return partyResult(p.SetGuestPermissions(member, perms))
+
+	case protocol.ActionSetMemberPermissions:
+		targetID, _ := frame["memberId"].(string)
+		var perms *party.Permissions
+		if frame["permissions"] != nil {
+			read, ok := party.PermissionsFromWire(frame["permissions"])
+			if !ok {
+				return false, "invalid_permissions", "Choose what this guest can do."
+			}
+			perms = &read
+		}
+		return partyResult(p.SetMemberPermissions(member, targetID, perms))
+
+	case protocol.ActionTransferHost:
+		targetID, _ := frame["memberId"].(string)
+		return partyResult(p.TransferHost(member, targetID))
+
+	case protocol.ActionSetLocked:
+		enabled, ok := frame["enabled"].(bool)
+		if !ok {
+			return false, "invalid_lock", "Lock must be on or off."
+		}
+		return partyResult(p.SetLocked(member, enabled))
+
+	case protocol.ActionEndParty:
+		for id, m := range p.Members {
+			if m == member {
+				continue
+			}
+			hubInst.Send(p.Code, id, map[string]interface{}{
+				"type":    protocol.FrameBye,
+				"reason":  "ended",
+				"message": "The host ended the party.",
+			})
+			hubInst.CloseMember(p.Code, id)
+			p.Remove(id)
+		}
+		return true, "", ""
+
 	case protocol.ActionKick:
 		targetID, _ := frame["memberId"].(string)
 		if !member.IsHost {
@@ -1181,6 +1239,32 @@ func applyControl(p *party.Party, member *party.Member, action string, frame map
 	default:
 		return false, "unknown_action", fmt.Sprintf("Unknown control action '%s'", action)
 	}
+}
+
+func partyResult(err error) (bool, string, string) {
+	if err == nil {
+		return true, "", ""
+	}
+	if pe, ok := err.(*party.PartyError); ok {
+		return false, pe.Code, pe.Message
+	}
+	return false, "server_error", err.Error()
+}
+
+func notAllowedMessage(capability string) string {
+	switch capability {
+	case party.CanPlayback:
+		return "The host hasn’t let you play, pause or seek."
+	case party.CanSkip:
+		return "The host hasn’t let you skip songs."
+	case party.CanQueue:
+		return "The host hasn’t let you add songs."
+	case party.CanManage:
+		return "The host hasn’t let you change the queue."
+	case party.CanPlayNow:
+		return "The host hasn’t let you play something new. Add it to the queue instead."
+	}
+	return "The host hasn’t allowed that."
 }
 
 // Frame builders
@@ -1242,6 +1326,18 @@ func activityFrame(member *party.Member, action string, frame map[string]interfa
 		detail = "Changed the party size"
 	case protocol.ActionSetAutoplay:
 		detail = "Changed AutoPlay"
+	case protocol.ActionSetGuestPermissions, protocol.ActionSetMemberPermissions, protocol.ActionSetHostOnlyControl:
+		detail = "Changed what guests can do"
+	case protocol.ActionTransferHost:
+		detail = "Handed the party over"
+	case protocol.ActionSetLocked:
+		if on, _ := frame["enabled"].(bool); on {
+			detail = "Locked the party"
+		} else {
+			detail = "Unlocked the party"
+		}
+	case protocol.ActionEndParty:
+		detail = "Ended the party"
 	}
 	return map[string]interface{}{"type": protocol.FrameActivity, "action": action, "by": member.DisplayName, "detail": detail, "atMs": clock.NowMs()}
 }
@@ -1257,15 +1353,13 @@ func queueFrame(p *party.Party) map[string]interface{} {
 func membersFrame(p *party.Party) map[string]interface{} {
 	membersList := make([]map[string]interface{}, 0, len(p.Members))
 	for _, m := range p.Members {
-		membersList = append(membersList, m.ToWire())
+		membersList = append(membersList, p.MemberToWire(m))
 	}
-	return map[string]interface{}{
-		"type":            protocol.FrameMembers,
-		"members":         membersList,
-		"maxMembers":      p.MaxMembers,
-		"hostOnlyControl": p.HostOnlyControl,
-		"serverMs":        clock.NowMs(),
-	}
+	frame := p.SettingsToWire()
+	frame["type"] = protocol.FrameMembers
+	frame["members"] = membersList
+	frame["serverMs"] = clock.NowMs()
+	return frame
 }
 
 // Background Heartbeat Ticker
