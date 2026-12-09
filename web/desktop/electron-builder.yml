@@ -19,6 +19,9 @@ files:
 asar: true
 npmRebuild: false
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+# Avyra updates itself from GitHub releases (src/updater.ts), so no electron-updater
+# feeds (latest.yml): without this the Mac build fails making one.
+publish: null
 
 win:
   target:
