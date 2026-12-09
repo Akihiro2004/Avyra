@@ -4,6 +4,8 @@ vi.mock('electron', () => ({ app: {}, dialog: {}, net: {}, shell: {} }));
 (globalThis as { __UPDATE_API_URL__?: string }).__UPDATE_API_URL__ = '';
 
 const { installerPattern, isNewer, listUrl, newestInstaller, pickInstaller } = await import('./updater');
+// Explicit, so the Windows cases also pass on the Mac CI runner (the default is this machine's).
+const win = installerPattern('win32', 'x64');
 
 const digest = `sha256:${'ab'.repeat(32)}`;
 const release = (tag: string, assets: object[]) => ({ tag_name: tag, html_url: 'https://example.com/r', assets });
@@ -19,21 +21,21 @@ describe('updater', () => {
   });
 
   it('picks only a newer installer that GitHub gave a checksum for', () => {
-    expect(pickInstaller(release('v1.1.7', [setup]), '1.1.6')).toMatchObject({ version: '1.1.7', sha256: 'ab'.repeat(32) });
-    expect(pickInstaller(release('v1.1.6', [setup]), '1.1.6')).toBeNull();
-    expect(pickInstaller(release('v1.1.7', [{ ...setup, digest: null }]), '1.1.6')).toBeNull();
-    expect(pickInstaller(release('v1.1.7', [{ ...setup, name: 'app-prod-release.apk' }]), '1.1.6')).toBeNull();
+    expect(pickInstaller(release('v1.1.7', [setup]), '1.1.6', win)).toMatchObject({ version: '1.1.7', sha256: 'ab'.repeat(32) });
+    expect(pickInstaller(release('v1.1.6', [setup]), '1.1.6', win)).toBeNull();
+    expect(pickInstaller(release('v1.1.7', [{ ...setup, digest: null }]), '1.1.6', win)).toBeNull();
+    expect(pickInstaller(release('v1.1.7', [{ ...setup, name: 'app-prod-release.apk' }]), '1.1.6', win)).toBeNull();
   });
 
   it('takes the newest release that has its own installer, skipping phone-only ones', () => {
     const phoneOnly = release('v1.1.9', [{ name: 'Avyra-v1.1.9.apk', browser_download_url: 'https://example.com/a.apk', digest }]);
     const desktop = release('v1.1.8', [{ ...setup, name: 'Avyra-Setup-1.1.8.exe' }]);
-    expect(newestInstaller([phoneOnly, desktop], '1.1.7')).toMatchObject({ version: '1.1.8' });
-    expect(newestInstaller([phoneOnly], '1.1.7')).toBeNull();
-    expect(newestInstaller([{ ...release('v1.2.0', [setup]), draft: true }, desktop], '1.1.7')).toMatchObject({ version: '1.1.8' });
-    expect(newestInstaller([{ ...release('v1.2.0', [setup]), prerelease: true }], '1.1.7')).toBeNull();
+    expect(newestInstaller([phoneOnly, desktop], '1.1.7', win)).toMatchObject({ version: '1.1.8' });
+    expect(newestInstaller([phoneOnly], '1.1.7', win)).toBeNull();
+    expect(newestInstaller([{ ...release('v1.2.0', [setup]), draft: true }, desktop], '1.1.7', win)).toMatchObject({ version: '1.1.8' });
+    expect(newestInstaller([{ ...release('v1.2.0', [setup]), prerelease: true }], '1.1.7', win)).toBeNull();
     // A single release object (a custom endpoint) still works.
-    expect(newestInstaller(desktop, '1.1.7')).toMatchObject({ version: '1.1.8' });
+    expect(newestInstaller(desktop, '1.1.7', win)).toMatchObject({ version: '1.1.8' });
   });
 
   it('picks the DMG for this Mac’s chip, and nothing on Linux', () => {
