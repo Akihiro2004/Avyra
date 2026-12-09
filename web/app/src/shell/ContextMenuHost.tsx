@@ -1,4 +1,5 @@
 import { useCallback, useState, type ReactNode } from 'react';
+import { NOT_ALLOWED, partyLabels, startPartyWith, usePartyMenu } from '@/party/partyMenu';
 import { useNavigate } from 'react-router';
 import {
   Link2,
@@ -10,6 +11,7 @@ import {
   Pause,
   Pencil,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { AlbumIcon, ArtistIcon, DownloadIcon, PlayLastIcon, PlayNextIcon, RadioIcon } from '@/components/icons/MenuIcons';
 import { Menu, MenuHeader, MenuItem, MenuSeparator, type MenuPlacement } from '@/components/Menu';
@@ -79,6 +81,10 @@ function ItemMenuItems({ item, onClose }: { item: MusicItem; onClose: () => void
   const playable = item.kind === 'album' || item.kind === 'playlist' || item.kind === 'artist';
   const link = linkFor(item);
   const noun = item.kind === 'artist' ? 'top songs' : item.kind;
+  const party = usePartyMenu();
+  const labels = partyLabels(party.inParty);
+  const playGate = { disabled: !party.canPlayNow, description: party.canPlayNow ? null : NOT_ALLOWED };
+  const queueGate = { disabled: !party.canQueue, description: party.canQueue ? null : NOT_ALLOWED };
 
   const withTracks = (run: (tracks: Track[], context: ListContext) => void, failed: string) => {
     onClose();
@@ -92,24 +98,39 @@ function ItemMenuItems({ item, onClose }: { item: MusicItem; onClose: () => void
       <MenuHeader>{item.title}</MenuHeader>
       {playable && (
         <>
-          <MenuItem icon={<Play size={16} />} onSelect={() => withTracks((t, c) => playList(t, 0, c), `Couldn’t play this ${noun}`)}>
-            Play
+          <MenuItem icon={<Play size={16} />} {...playGate} onSelect={() => withTracks((t, c) => playList(t, 0, c), `Couldn’t play this ${noun}`)}>
+            {labels.play}
           </MenuItem>
-          <MenuItem icon={<Shuffle size={16} />} onSelect={() => withTracks((t, c) => shuffleList(t, c), `Couldn’t play this ${noun}`)}>
-            Shuffle
+          <MenuItem icon={<Shuffle size={16} />} {...playGate} onSelect={() => withTracks((t, c) => shuffleList(t, c), `Couldn’t play this ${noun}`)}>
+            {labels.shuffle}
           </MenuItem>
           <MenuItem
             icon={<PlayNextIcon size={17} />}
-            onSelect={() => withTracks((t) => (usePlayer.getState().playNext(t), toast(`${t.length} songs playing next`)), 'Couldn’t queue it')}
+            {...queueGate}
+            onSelect={() =>
+              withTracks((t) => (usePlayer.getState().playNext(t), toast(`${t.length} songs ${party.inParty ? 'playing next in the party' : 'playing next'}`)), 'Couldn’t queue it')
+            }
           >
-            Play next
+            {labels.playNext}
           </MenuItem>
           <MenuItem
             icon={<PlayLastIcon size={17} />}
-            onSelect={() => withTracks((t) => (usePlayer.getState().addToQueue(t), toast(`Added ${t.length} songs to the queue`)), 'Couldn’t queue it')}
+            {...queueGate}
+            onSelect={() =>
+              withTracks((t) => (usePlayer.getState().addToQueue(t), toast(`Added ${t.length} songs to the ${party.inParty ? 'party queue' : 'queue'}`)), 'Couldn’t queue it')
+            }
           >
-            Add to queue
+            {labels.addToQueue}
           </MenuItem>
+          {!party.inParty && (
+            <MenuItem
+              icon={<Users size={17} />}
+              description="Play it with friends, in sync"
+              onSelect={() => withTracks((t, c) => void startPartyWith(() => playList(t, 0, c), navigate), `Couldn’t play this ${noun}`)}
+            >
+              Start Listen Together
+            </MenuItem>
+          )}
           {item.kind === 'artist' && (
             <MenuItem
               icon={<RadioIcon size={17} />}

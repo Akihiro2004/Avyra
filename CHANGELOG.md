@@ -2,6 +2,35 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.12
+
+Avyra for Mac, and Listen Together from any song, album or playlist.
+
+### Added
+
+- **Avyra for Mac.** A DMG for Apple silicon and one for Intel Macs, with the Mac's own window buttons, menu bar (Cmd+C, Cmd+Q, Cmd+W and the rest) and a menu bar icon that follows light and dark mode. It checks for updates like the Windows app: **Install** opens the new version, then drag Avyra to Applications and choose Replace.
+- **Start Listen Together** from any song, album or playlist: in the right-click menu and ⋯ on the desktop, and from a long-press or ⋯ on the phone. It plays what you picked and opens the party.
+- In a party, menus speak party: **Play for everyone**, **Shuffle for everyone**, **Play next in party** and **Add to party queue**. Anything the host hasn't allowed is greyed out and says so.
+
+### Changed
+
+- Desktop: the Listen Together button moved from the player bar into the player's ⋯ menu. While you're in a party, a green badge with the number of listeners shows on ⋯ and on the menu item.
+- Every language now has all of Avyra's text translated.
+
+### Fixed
+
+- Desktop: switches turn on and off with a click or a tap again; dragging still works.
+- Windows: the Listen Together side panel no longer sits under the window's minimise, maximise and close buttons.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.12.exe`. Avyra 1.1.11 for Windows updates itself from Settings → Updates.
+- **Mac:** `Avyra-Setup-1.1.12-mac-arm64.dmg` (Apple silicon) or `Avyra-Setup-1.1.12-mac-x64.dmg` (Intel). They're added to the release a few minutes after it's published. Avyra isn't signed with an Apple Developer ID yet, so the first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.12-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.11
 
 Listen together, rebuilt: easy to reach, simpler to read, and the host decides what each person can do.

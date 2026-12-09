@@ -95,6 +95,13 @@ export function LiquidSwitch({ checked, onChange, disabled = false }: LiquidSwit
           setDragRatio(null);
           if (next !== checked) onChange(next);
           triggerPulse();
+        } else if (drag) {
+          // A tap flips it. The span isn't a label, so the hidden checkbox never sees this click;
+          // inside a label, the click handler below stops the label flipping it a second time.
+          suppressClickRef.current = true;
+          setDragRatio(null);
+          onChange(!checked);
+          triggerPulse();
         } else {
           setDragRatio(null);
         }
@@ -106,8 +113,9 @@ export function LiquidSwitch({ checked, onChange, disabled = false }: LiquidSwit
       }}
       onClick={(e) => {
         if (suppressClickRef.current) {
-          suppressClickRef.current = false;
           e.preventDefault();
+          // Held until this click is over: inside a label, it still reaches the checkbox.
+          setTimeout(() => (suppressClickRef.current = false), 0);
         }
       }}
     >
@@ -118,10 +126,7 @@ export function LiquidSwitch({ checked, onChange, disabled = false }: LiquidSwit
         disabled={disabled}
         onChange={(e) => {
           if (disabled) return;
-          if (suppressClickRef.current) {
-            suppressClickRef.current = false;
-            return;
-          }
+          if (suppressClickRef.current) return;
           triggerPulse();
           onChange(e.currentTarget.checked);
         }}

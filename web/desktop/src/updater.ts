@@ -4,13 +4,17 @@
 // SHA-256 GitHub publishes for that asset, and then installed silently, either
 // now with a relaunch or when the app next quits.
 //
-// Windows only: the macOS and Linux packages don't install themselves this way.
+// On macOS the same check finds the DMG for this Mac's chip
+// (Avyra-Setup-<version>-mac-<arm64|x64>.dmg) and verifies it the same way;
+// installing opens it and quits Avyra, and the person drags it to Applications.
+// An app that isn't signed with an Apple Developer ID can't replace itself.
+// Linux packages don't update this way.
 
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, dialog, net, type WebContents } from 'electron';
+import { app, dialog, net, shell, type WebContents } from 'electron';
 
 declare const __UPDATE_API_URL__: string;
 
@@ -44,7 +48,7 @@ export interface Installer {
 /** What the page's Settings → About shows (web/app/src/desktop.ts, UpdateState). */
 export interface UpdateState {
   current: string;
-  /** Updates install themselves only in the installed Windows app. */
+  /** Updates are checked in the installed Windows and macOS apps. */
   supported: boolean;
   status: 'idle' | 'checking' | 'downloading' | 'ready' | 'latest' | 'error';
   version: string | null;
@@ -61,7 +65,7 @@ let page: (() => WebContents | null) | null = null;
 export function updateState(): UpdateState {
   state ??= {
     current: app.getVersion(),
-    supported: process.platform === 'win32' && app.isPackaged,
+    supported: installerPattern() !== null && app.isPackaged,
     status: 'idle',
     version: null,
     progress: null,
@@ -96,14 +100,27 @@ export function isNewer(tag: string, current: string): boolean {
   return false;
 }
 
+const isMac = process.platform === 'darwin';
+
 /**
- * The Windows installer in a release, or null. Only one GitHub gave a digest
- * for: an installer that can't be checked is never run.
+ * This computer's installer, as the release names it: the Windows setup, or
+ * the DMG for this Mac's chip (electron-builder.yml). Null where updates
+ * aren't offered.
  */
-export function pickInstaller(release: Release, current: string): Installer | null {
+export function installerPattern(platform: string = process.platform, arch: string = process.arch): RegExp | null {
+  if (platform === 'win32') return /^Avyra-Setup-[\d.]+\.exe$/i;
+  if (platform === 'darwin' && (arch === 'arm64' || arch === 'x64')) return new RegExp(`^Avyra-Setup-[\\d.]+-mac-${arch}\\.dmg$`, 'i');
+  return null;
+}
+
+/**
+ * This computer's installer in a release, or null. Only one GitHub gave a
+ * digest for: an installer that can't be checked is never run.
+ */
+export function pickInstaller(release: Release, current: string, pattern: RegExp | null = installerPattern()): Installer | null {
   const tag = release.tag_name ?? '';
-  if (!isNewer(tag, current)) return null;
-  const asset = release.assets?.find((a) => /^Avyra-Setup-.*\.exe$/i.test(a.name ?? ''));
+  if (!pattern || !isNewer(tag, current)) return null;
+  const asset = release.assets?.find((a) => pattern.test(a.name ?? ''));
   const sha256 = asset?.digest?.match(/^sha256:([0-9a-f]{64})$/i)?.[1]?.toLowerCase();
   if (!asset?.browser_download_url || !asset.name || !sha256) return null;
   return {
@@ -117,11 +134,15 @@ export function pickInstaller(release: Release, current: string): Installer | nu
 }
 
 /** The newest published release that is newer than [current] and carries an installer; null otherwise. */
-export function newestInstaller(releases: Release | Release[], current: string): Installer | null {
+export function newestInstaller(
+  releases: Release | Release[],
+  current: string,
+  pattern: RegExp | null = installerPattern(),
+): Installer | null {
   let best: Installer | null = null;
   for (const release of Array.isArray(releases) ? releases : [releases]) {
     if (release.draft || release.prerelease) continue;
-    const installer = pickInstaller(release, current);
+    const installer = pickInstaller(release, current, pattern);
     if (installer && (!best || isNewer(installer.version, best.version))) best = installer;
   }
   return best;
@@ -175,8 +196,12 @@ async function download(installer: Installer): Promise<string> {
 let ready: { file: string; version: string } | null = null;
 let checking = false;
 
-/** Runs the installer detached. [relaunch] starts Avyra again once it's done. */
+/** Runs the installer detached. [relaunch] starts Avyra again once it's done. On macOS: opens the DMG. */
 function install(file: string, relaunch: boolean): void {
+  if (isMac) {
+    void shell.openPath(file);
+    return;
+  }
   spawn(file, relaunch ? ['/S', '--force-run'] : ['/S'], { detached: true, stdio: 'ignore' }).unref();
 }
 
@@ -185,8 +210,12 @@ export function installNow(): boolean {
   if (!ready) return false;
   const { file } = ready;
   ready = null;
-  install(file, true);
-  app.quit();
+  // macOS: quit only once Finder has the DMG, or the open can be lost with the app.
+  if (isMac) void shell.openPath(file).then(() => app.quit());
+  else {
+    install(file, true);
+    app.quit();
+  }
   return true;
 }
 
@@ -195,8 +224,10 @@ async function askRestart(version: string): Promise<void> {
     type: 'info',
     title: 'Avyra update',
     message: `Avyra ${version} is ready to install.`,
-    detail: 'Restart now to update, or it installs the next time you quit Avyra.',
-    buttons: ['Restart Now', 'Later'],
+    detail: isMac
+      ? 'Install opens the new version and quits Avyra. Drag Avyra to Applications, choose Replace, then open it again.'
+      : 'Restart now to update, or it installs the next time you quit Avyra.',
+    buttons: [isMac ? 'Install' : 'Restart Now', 'Later'],
     defaultId: 0,
     cancelId: 1,
     noLink: true,
@@ -211,7 +242,7 @@ async function askRestart(version: string): Promise<void> {
  */
 export async function checkForUpdates(dialogs = false): Promise<UpdateState> {
   if (!updateState().supported) {
-    if (dialogs) await dialog.showMessageBox({ type: 'info', message: 'Updates install themselves only in the installed Windows app.' });
+    if (dialogs) await dialog.showMessageBox({ type: 'info', message: 'Updates are checked only in the installed Windows and Mac apps.' });
     return updateState();
   }
   if (checking) return updateState();
@@ -254,7 +285,8 @@ export function startUpdater(contents: () => WebContents | null): void {
   if (!updateState().supported) return;
   setTimeout(() => void checkForUpdates(), FIRST_CHECK_MS);
   setInterval(() => void checkForUpdates(), CHECK_EVERY_MS).unref();
+  // Windows installs a ready update on the way out. A Mac update needs the person, so it waits for Install.
   app.on('will-quit', () => {
-    if (ready) install(ready.file, false);
+    if (ready && !isMac) install(ready.file, false);
   });
 }

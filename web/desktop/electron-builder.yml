@@ -1,6 +1,7 @@
 # Avyra desktop: Windows (NSIS installer), macOS (DMG, Apple silicon and
-# Intel) and Linux (AppImage and .deb). Built in CI by
-# .github/workflows/desktop.yml, one runner per OS.
+# Intel) and Linux (AppImage and .deb). Windows is built locally for each
+# release; the Mac DMGs by .github/workflows/desktop-mac.yml, which attaches
+# them to the release once it's published.
 appId: com.avyra.desktop
 productName: Avyra
 copyright: Copyright © Avyra contributors. Based on BitChord by Kushagra Singh.
@@ -41,6 +42,10 @@ mac:
   identity: '-'
   hardenedRuntime: false
   gatekeeperAssess: false
+dmg:
+  # Named like the Windows setup, one per chip; the in-app updater picks the one
+  # for the Mac it runs on by this name (src/updater.ts, installerPattern).
+  artifactName: Avyra-Setup-${version}-mac-${arch}.${ext}
 
 linux:
   category: AudioVideo;Audio;Player

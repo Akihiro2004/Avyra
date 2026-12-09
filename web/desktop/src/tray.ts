@@ -51,8 +51,16 @@ app.on('before-quit', letGo);
 app.whenReady().then(() => powerMonitor.on('shutdown', letGo));
 export const onSessionEnd = letGo;
 
-/** tray.png, with tray@2x.png and tray@3x.png picked up for high-density screens. */
-const trayImage = () => nativeImage.createFromPath(join(__dirname, '..', 'build', 'tray.png'));
+/**
+ * tray.png, with tray@2x.png and tray@3x.png picked up for high-density screens. On macOS the
+ * glyph alone (trayTemplate.png), which the menu bar recolours for light and dark (scripts/icon.mjs).
+ */
+const trayImage = () => {
+  const mac = process.platform === 'darwin';
+  const image = nativeImage.createFromPath(join(__dirname, '..', 'build', mac ? 'trayTemplate.png' : 'tray.png'));
+  if (mac) image.setTemplateImage(true);
+  return image;
+};
 
 function showWindow(window: BrowserWindow | null, create: () => void): void {
   if (!window || window.isDestroyed()) return create();

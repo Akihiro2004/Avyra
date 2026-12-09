@@ -49,6 +49,8 @@ import { ensureAddonsLoaded, useAddons } from '@/addons/store';
 import { useUpgrades } from '@/addons/upgrade';
 import { config } from '@/config';
 import { useParty } from '@/party/listenTogether';
+import { PartyCountBadge } from '@/components/party/PartyParts';
+import { NOT_ALLOWED, openParty, partyLabels, startPartyWith, usePartyMenu } from '@/party/partyMenu';
 import { downloadTrack, removeDownload, useDownloads } from '@/playback/download';
 import { isLocalMusicKey, useIsDownloaded } from '@/playback/localAudio';
 import { isLocalPlaylistId } from '@/data/music/collections';
@@ -341,28 +343,41 @@ function copyLog(track: Track) {
   void copyText(text.join('\n'), `Copied ${lines.length} log line${lines.length === 1 ? '' : 's'}`);
 }
 
-/** Listen Together from the song that's playing: beside the music on a wide window, its page on a narrow one. */
-function ListenTogetherItem({ onClose }: { onClose: () => void }) {
-  const code = useParty((s) => s.code);
-  const count = useParty((s) => s.members.length);
+/**
+ * Listen Together in a song's menu. Out of a party: start one with this song.
+ * In one: play it for everyone (if the host allows), or, for the song already
+ * playing, open the party.
+ */
+function ListenTogetherItem({ track, nowPlaying, onClose }: { track: Track; nowPlaying: boolean; onClose: () => void }) {
+  const party = usePartyMenu();
   const navigate = useNavigate();
+  const playHere = () => usePlayer.getState().playTracks([track], 0, { title: track.title, type: 'other', id: track.videoId });
+  if (!party.inParty) {
+    return (
+      <MenuItem
+        icon={<Users size={17} />}
+        description={nowPlaying ? 'Listen in sync with friends' : 'Play it with friends, in sync'}
+        onSelect={() => (onClose(), void startPartyWith(nowPlaying ? null : playHere, navigate))}
+      >
+        Start Listen Together
+      </MenuItem>
+    );
+  }
+  if (nowPlaying) {
+    return (
+      <MenuItem icon={<Users size={17} />} description={party.line} trailing={<PartyCountBadge />} onSelect={() => (onClose(), openParty(navigate))}>
+        Open Listen Together
+      </MenuItem>
+    );
+  }
   return (
     <MenuItem
       icon={<Users size={17} />}
-      description={code ? `Party ${code} · ${count} listening` : 'Listen in sync with friends'}
-      onSelect={() => {
-        onClose();
-        const ui = useUi.getState();
-        if (window.matchMedia('(max-width: 999px)').matches) {
-          ui.setFullScreen(false);
-          navigate('/listen-together');
-        } else {
-          ui.setFullScreen(false);
-          if (ui.sidePanel !== 'party') ui.toggleSidePanel('party');
-        }
-      }}
+      disabled={!party.canPlayNow}
+      description={party.canPlayNow ? party.line : NOT_ALLOWED}
+      onSelect={() => (onClose(), playHere(), toast('Playing for everyone'))}
     >
-      {code ? 'Open Listen Together' : 'Start Listen Together'}
+      Play for everyone
     </MenuItem>
   );
 }
@@ -394,6 +409,7 @@ export function TrackMenuItems({
   const navigate = useNavigate();
   const removeFromPlaylist = useRemoveFromPlaylist();
   const removeFromHistory = useRemoveFromHistory();
+  const party = usePartyMenu();
 
   if (view === 'playlists') {
     return <PlaylistPicker tracks={[track]} onDone={onClose} onBack={() => setView('main')} />;
@@ -403,6 +419,7 @@ export function TrackMenuItems({
   }
 
   const { playNext, addToQueue, startRadio } = usePlayer.getState();
+  const labels = partyLabels(party.inParty);
   const nowPlaying = variant === 'now-playing';
   const isAddonTrack = isAddonKey(track.videoId);
   // A playlist on this computer is always the listener's to edit; YouTube's only signed in.
@@ -478,13 +495,23 @@ export function TrackMenuItems({
           Start radio
         </MenuItem>
       )}
-      <MenuItem icon={<PlayNextIcon size={17} />} onSelect={() => (onClose(), playNext([track]), toast('Playing next'))}>
-        Play next
+      <MenuItem
+        icon={<PlayNextIcon size={17} />}
+        disabled={!party.canQueue}
+        description={party.canQueue ? null : NOT_ALLOWED}
+        onSelect={() => (onClose(), playNext([track]), toast(labels.next))}
+      >
+        {labels.playNext}
       </MenuItem>
-      <MenuItem icon={<PlayLastIcon size={17} />} onSelect={() => (onClose(), addToQueue([track]), toast('Added to queue'))}>
-        Add to queue
+      <MenuItem
+        icon={<PlayLastIcon size={17} />}
+        disabled={!party.canQueue}
+        description={party.canQueue ? null : NOT_ALLOWED}
+        onSelect={() => (onClose(), addToQueue([track]), toast(labels.queued))}
+      >
+        {labels.addToQueue}
       </MenuItem>
-      {nowPlaying && <ListenTogetherItem onClose={onClose} />}
+      <ListenTogetherItem track={track} nowPlaying={nowPlaying} onClose={onClose} />
       {isLocalMusicKey(track.videoId) ? (
         <MenuItem icon={<InfoIcon size={17} />} description="On this computer" onSelect={() => (onClose(), void desktop?.library?.reveal(track.videoId))}>
           Show in folder
@@ -611,7 +638,7 @@ export function TrackMenu({
   return (
     <>
       <button
-        className={className}
+        className={`${className ?? ''} ${variant === 'now-playing' ? 'relative' : ''}`}
         aria-label={label ?? `More options for ${track.title}`}
         title={label}
         aria-haspopup="menu"
@@ -624,6 +651,7 @@ export function TrackMenu({
         onDoubleClick={(event) => event.stopPropagation()}
       >
         {icon ?? <MoreHorizontal size={18} strokeWidth={2} />}
+        {variant === 'now-playing' && <PartyCountBadge floating />}
       </button>
       {anchor && (
         <Menu

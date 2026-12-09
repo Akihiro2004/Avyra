@@ -246,6 +246,39 @@ function serveBridge(): void {
 
 // ---- The window ------------------------------------------------------------------
 
+const isMac = process.platform === 'darwin';
+
+/**
+ * macOS's menu bar: the standard Avyra / Edit / View / Window menus, so Cmd+C,
+ * Cmd+V, Cmd+Q, Cmd+W and Cmd+M work as in every Mac app. Without one Electron
+ * shows its default, with Reload and Developer Tools in it.
+ */
+function macMenuTemplate(): Electron.MenuItemConstructorOptions[] {
+  return [
+    {
+      role: 'appMenu',
+      submenu: [
+        { role: 'about' },
+        { label: 'Check for Updates…', click: () => void checkForUpdates(true) },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [{ role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }],
+    },
+    { role: 'windowMenu' },
+  ];
+}
+
 function createMainWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -256,8 +289,11 @@ function createMainWindow(): void {
     show: false,
     backgroundColor: '#000000',
     autoHideMenuBar: true,
-    frame: false,
-    titleBarStyle: 'hidden',
+    // Windows and Linux draw their own buttons (WindowControls.tsx) on a frameless window. macOS
+    // keeps its own red/yellow/green ones, inset over the page; a frameless Mac window has none.
+    ...(isMac
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 18, y: 18 } }
+      : { frame: false, titleBarStyle: 'hidden' as const }),
     icon: join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
@@ -384,7 +420,10 @@ function setMini(options: unknown): { mini: boolean; onTop: boolean } | null {
     window.setBounds({ x, y: Math.max(area.y, bottom - height), width, height });
     miniBounds = window.getBounds();
     window.setAlwaysOnTop(onTop, 'floating');
+    // The red/yellow/green buttons would sit over the artwork; Apple Music's MiniPlayer hides them too.
+    if (isMac) window.setWindowButtonVisibility(false);
   } else if (normalBounds) {
+    if (isMac) window.setWindowButtonVisibility(true);
     miniBounds = window.getBounds();
     window.setAlwaysOnTop(false);
     window.setMaximizable(true);
@@ -517,6 +556,7 @@ app.whenReady().then(async () => {
     if (fromPage(event)) mainWindow?.close();
   });
 
+  if (isMac) Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate()));
   createMainWindow();
   started = true;
   app.on('activate', showMainWindow);

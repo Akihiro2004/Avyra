@@ -1051,6 +1051,16 @@
     <string name="listen_together_leave_body_host">The party carries on, and someone else becomes the host.</string>
     <string name="listen_together_leave_body">Your own queue comes back as it was.</string>
     <string name="listen_together_remove_question">Remove %1$s?</string>
+    <string name="listen_together_start">Start Listen together</string>
+    <string name="listen_together_start_detail">Play it with friends, in sync</string>
+    <string name="listen_together_open_party">Open Listen together</string>
+    <string name="listen_together_party_line">Party %1$s · %2$d listening</string>
+    <string name="listen_together_play_for_everyone">Play for everyone</string>
+    <string name="listen_together_shuffle_for_everyone">Shuffle for everyone</string>
+    <string name="listen_together_play_next">Play next in party</string>
+    <string name="listen_together_add_to_queue">Add to party queue</string>
+    <string name="listen_together_not_allowed">The host hasn’t allowed this</string>
+    <string name="listen_together_party_started">Party started. Share the code to invite friends.</string>
     <string name="listen_together_remove_body">They leave the party now and can’t rejoin it from this device until tomorrow.</string>
     <string name="cast">Cast</string>
     <string name="cast_casting">Casting</string>

@@ -135,6 +135,12 @@ fun SongActionsMenu(
      * row — the History screen passes one only when the menu is opened there.
      */
     onRemoveFromHistory: (() -> Unit)? = null,
+    /** Opens Listen together, in a party. */
+    onListenTogether: (() -> Unit)? = null,
+    /** Out of a party: starts one with this song. */
+    onStartListenTogether: (() -> Unit)? = null,
+    /** In a party: plays this song for everyone. Null where it is already the party's (the player, the queue). */
+    onPlayForEveryone: (() -> Unit)? = null,
     showSleepTimer: Boolean = false,
     /**
      * Sends the playing track back to YouTube's own upload, and keeps it there.
@@ -333,19 +339,57 @@ fun SongActionsMenu(
             accent = palette.accent,
             onClick = onStartRadio,
         )
+        // In a party the queue is the party's, so the rows say so, and what
+        // the host hasn't allowed is shown dimmed rather than refused later.
+        val party by com.avyra.music.data.listentogether.ListenTogether.state.collectAsStateWithLifecycle()
+        val notAllowed = stringResource(R.string.listen_together_not_allowed)
+        val mayQueue = party.permissions.queue
         if (!fromQueue) {
             ActionRow(
                 icon = SfIcons.PlayNext,
-                label = stringResource(R.string.play_next),
+                label = stringResource(if (party.inParty) R.string.listen_together_play_next else R.string.play_next),
                 accent = palette.accent,
+                enabled = mayQueue,
+                description = notAllowed.takeUnless { mayQueue },
                 onClick = onPlayNext,
             )
             ActionRow(
                 icon = SfIcons.PlayLast,
-                label = stringResource(R.string.add_to_queue),
+                label = stringResource(if (party.inParty) R.string.listen_together_add_to_queue else R.string.add_to_queue),
                 accent = palette.accent,
+                enabled = mayQueue,
+                description = notAllowed.takeUnless { mayQueue },
                 onClick = onAddToQueue,
             )
+        }
+        val partyLine = stringResource(R.string.listen_together_party_line, party.code.orEmpty(), party.members.size)
+        when {
+            !party.inParty -> onStartListenTogether?.let {
+                ActionRow(
+                    icon = SfIcons.Groups,
+                    label = stringResource(R.string.listen_together_start),
+                    accent = palette.accent,
+                    description = stringResource(R.string.listen_together_start_detail),
+                    onClick = it,
+                )
+            }
+            onPlayForEveryone != null -> ActionRow(
+                icon = SfIcons.Groups,
+                label = stringResource(R.string.listen_together_play_for_everyone),
+                accent = palette.accent,
+                enabled = party.permissions.playNow,
+                description = if (party.permissions.playNow) partyLine else notAllowed,
+                onClick = onPlayForEveryone,
+            )
+            else -> onListenTogether?.let {
+                ActionRow(
+                    icon = SfIcons.Groups,
+                    label = stringResource(R.string.listen_together_open_party),
+                    accent = palette.accent,
+                    description = partyLine,
+                    onClick = it,
+                )
+            }
         }
         DownloadRow(song, palette, isOffline, onDownload)
         onRemoveFromCache?.let {

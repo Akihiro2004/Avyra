@@ -14,7 +14,6 @@ import { PillLoader } from '@/components/PillLoader';
 import { TrackMenu } from '@/components/music/TrackMenu';
 import { openContextMenu } from '@/state/contextMenu';
 import { PlayerShortcuts } from '@/components/music/PlayerShortcuts';
-import { PartyButton } from './PartyButton';
 import { can, useParty } from '@/party/listenTogether';
 import { highestArtwork } from '@/lib/artwork';
 import { meshPalette } from '@/lib/meshPalette';
@@ -258,7 +257,6 @@ export function PlayerBar() {
           <button className={fading} aria-label="Lyrics" aria-pressed={sidePanel === 'lyrics'} onClick={() => toggleSidePanel('lyrics')}>
             {sidePanel === 'lyrics' ? <LyricsActiveIcon size={18} /> : <LyricsIcon size={18} />}
           </button>
-          <PartyButton className={`${fading} @max-[460px]:hidden`} />
           <button
             className={`${fading} @max-[400px]:hidden`}
             aria-label="Up Next"

@@ -616,3 +616,22 @@ export function LeaveActions({ onLeft, compact = false }: { onLeft?: () => void;
     </div>
   );
 }
+
+/**
+ * How many are in the party, green while it's live. On the player's ⋯ (where
+ * Listen Together lives) and on its menu row, so the party is easy to find.
+ */
+export function PartyCountBadge({ floating = false }: { floating?: boolean }) {
+  const code = useParty((s) => s.code);
+  const count = useParty((s) => s.members.length);
+  const live = useParty((s) => s.connection === 'live');
+  if (!code) return null;
+  return (
+    <span
+      aria-hidden="true"
+      className={`grid h-[14px] min-w-[14px] place-items-center rounded-pill px-[3px] text-[9px] leading-none font-bold text-white ${live ? 'bg-green' : 'bg-tertiary'} ${floating ? 'pointer-events-none absolute -top-1 -right-1.5' : ''}`}
+    >
+      {count}
+    </span>
+  );
+}

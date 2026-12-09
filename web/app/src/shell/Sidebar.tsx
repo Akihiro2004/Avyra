@@ -23,6 +23,8 @@ import { hrefFor } from '@/components/music/links';
 import { isQueueSourceCurrent } from '@/components/music/nowPlayingMatch';
 import { PlayingIndicator } from '@/components/music/PlayingIndicator';
 import { config } from '@/config';
+import { desktop } from '@/desktop';
+
 import { LIBRARY_SECTIONS, type LibrarySection } from '@/data/music/library';
 import { localPlaylistItems, useCollections, withLocalPlaylists } from '@/data/music/collections';
 import { useLibraryPlaylists, useSignedIn } from '@/data/music/queries';
@@ -39,6 +41,9 @@ import {
   isSettingsPath,
   scrollPageToTop,
 } from './navigationMemory';
+
+/** The Mac app's red/yellow/green buttons sit over the sidebar's top-left corner. */
+const macWindowButtons = desktop?.platform === 'darwin';
 
 interface NavItem {
   to: string;
@@ -263,7 +268,7 @@ export function Sidebar() {
         data-open={drawerOpen}
         aria-label="Main"
       >
-        <div className="relative z-1 mt-1 flex h-15 items-center px-4.5">
+        <div className={`relative z-1 ${macWindowButtons ? 'mt-9' : 'mt-1'} flex h-15 items-center px-4.5`}>
           <PrefetchLink
             to="/home"
             state={{ restoreScroll: true }}

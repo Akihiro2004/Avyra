@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
+import { desktop } from '@/desktop';
 import { Expand, Link2, Users, X } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -23,6 +24,8 @@ import { useUi } from '@/state/ui';
 
 const iconButton = 'grid size-7 place-items-center rounded-full text-secondary transition-colors hover:bg-quaternary hover:text-primary';
 
+const hasWindowControls = Boolean(desktop?.windowControls && desktop.platform !== 'darwin');
+
 /**
  * Listen Together beside the music (desktop and wide windows): the party
  * stays in view while the rest of the app is browsed, the way Up Next does.
@@ -37,9 +40,10 @@ export function PartyPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex items-center gap-2 px-4 pt-4 pb-3">
+      {/* Below Windows' minimise/maximise/close, which sit over the panel's top edge; as Up Next does. */}
+      <header className={`flex items-center gap-2 px-5 pb-3 ${hasWindowControls ? 'pt-[52px]' : 'pt-[23px]'}`}>
         <span className="min-w-0 flex-1">
-          <span className="block type-title-3-emphasized">Listen Together</span>
+          <span className="block type-title-2-emphasized">Listen Together</span>
           {state.code && (
             <span className="mt-1 block">
               <StatusPill state={state} />

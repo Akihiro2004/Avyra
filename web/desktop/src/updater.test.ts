@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ app: {}, dialog: {}, net: {} }));
+vi.mock('electron', () => ({ app: {}, dialog: {}, net: {}, shell: {} }));
 (globalThis as { __UPDATE_API_URL__?: string }).__UPDATE_API_URL__ = '';
 
-const { isNewer, listUrl, newestInstaller, pickInstaller } = await import('./updater');
+const { installerPattern, isNewer, listUrl, newestInstaller, pickInstaller } = await import('./updater');
 
 const digest = `sha256:${'ab'.repeat(32)}`;
 const release = (tag: string, assets: object[]) => ({ tag_name: tag, html_url: 'https://example.com/r', assets });
@@ -34,6 +34,19 @@ describe('updater', () => {
     expect(newestInstaller([{ ...release('v1.2.0', [setup]), prerelease: true }], '1.1.7')).toBeNull();
     // A single release object (a custom endpoint) still works.
     expect(newestInstaller(desktop, '1.1.7')).toMatchObject({ version: '1.1.8' });
+  });
+
+  it('picks the DMG for this Mac’s chip, and nothing on Linux', () => {
+    const dmg = (arch: string) => ({ name: `Avyra-Setup-1.1.12-mac-${arch}.dmg`, browser_download_url: `https://example.com/${arch}.dmg`, digest });
+    const all = release('v1.1.12', [{ ...setup, name: 'Avyra-Setup-1.1.12.exe' }, dmg('arm64'), dmg('x64')]);
+    expect(pickInstaller(all, '1.1.11', installerPattern('darwin', 'arm64'))).toMatchObject({ name: 'Avyra-Setup-1.1.12-mac-arm64.dmg' });
+    expect(pickInstaller(all, '1.1.11', installerPattern('darwin', 'x64'))).toMatchObject({ name: 'Avyra-Setup-1.1.12-mac-x64.dmg' });
+    expect(pickInstaller(all, '1.1.11', installerPattern('win32', 'x64'))).toMatchObject({ name: 'Avyra-Setup-1.1.12.exe' });
+    // A release from before the Mac builds: nothing for a Mac, still the Windows setup for Windows.
+    const windowsOnly = release('v1.1.12', [{ ...setup, name: 'Avyra-Setup-1.1.12.exe' }]);
+    expect(newestInstaller(windowsOnly, '1.1.11', installerPattern('darwin', 'arm64'))).toBeNull();
+    expect(installerPattern('linux', 'x64')).toBeNull();
+    expect(pickInstaller(all, '1.1.11', null)).toBeNull();
   });
 
   it('reads the release list instead of only the latest one', () => {

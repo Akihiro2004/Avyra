@@ -109,6 +109,8 @@ fun BrowseActionsMenu(
     modifier: Modifier = Modifier,
     onPlay: (() -> Unit)? = null,
     onShuffle: (() -> Unit)? = null,
+    /** Out of a party: plays this and starts one around it. */
+    onStartListenTogether: (() -> Unit)? = null,
     onAddToPlaylists: (() -> Unit)? = null,
     /** Null where the menu was opened from the page it would navigate to. */
     onOpen: (() -> Unit)? = null,
@@ -182,8 +184,30 @@ fun BrowseActionsMenu(
                     )
                 }
             }
-            onPlay?.let { ActionRow(SfIcons.Play, stringResource(R.string.play), onClick = it) }
-            onShuffle?.let { ActionRow(SfIcons.Shuffle, stringResource(R.string.shuffle), onClick = it) }
+            // In a party these act on the party, and say so; what the host
+            // hasn't allowed is dimmed rather than refused after the tap.
+            val party by com.avyra.music.data.listentogether.ListenTogether.state.collectAsStateWithLifecycle()
+            val notAllowed = stringResource(R.string.listen_together_not_allowed)
+            val mayPlay = party.permissions.playNow
+            val mayQueue = party.permissions.queue
+            onPlay?.let {
+                ActionRow(
+                    SfIcons.Play,
+                    stringResource(if (party.inParty) R.string.listen_together_play_for_everyone else R.string.play),
+                    enabled = mayPlay,
+                    description = notAllowed.takeUnless { mayPlay },
+                    onClick = it,
+                )
+            }
+            onShuffle?.let {
+                ActionRow(
+                    SfIcons.Shuffle,
+                    stringResource(if (party.inParty) R.string.listen_together_shuffle_for_everyone else R.string.shuffle),
+                    enabled = mayPlay,
+                    description = notAllowed.takeUnless { mayPlay },
+                    onClick = it,
+                )
+            }
             if (target.fromCard) {
                 onAddToPlaylists?.let {
                     ActionRow(
@@ -195,14 +219,28 @@ fun BrowseActionsMenu(
             }
             ActionRow(
                 SfIcons.PlayNext,
-                stringResource(R.string.play_next),
+                stringResource(if (party.inParty) R.string.listen_together_play_next else R.string.play_next),
+                enabled = mayQueue,
+                description = notAllowed.takeUnless { mayQueue },
                 onClick = onPlayNext,
             )
             ActionRow(
                 SfIcons.PlayLast,
-                stringResource(R.string.add_to_queue),
+                stringResource(if (party.inParty) R.string.listen_together_add_to_queue else R.string.add_to_queue),
+                enabled = mayQueue,
+                description = notAllowed.takeUnless { mayQueue },
                 onClick = onAddToQueue,
             )
+            if (!party.inParty) {
+                onStartListenTogether?.let {
+                    ActionRow(
+                        SfIcons.Groups,
+                        stringResource(R.string.listen_together_start),
+                        description = stringResource(R.string.listen_together_start_detail),
+                        onClick = it,
+                    )
+                }
+            }
             onDownloadAll?.let { download ->
                 // Saying which of the three it is, rather than offering the same row
                 // whatever the state — this is where a release is asked for now that

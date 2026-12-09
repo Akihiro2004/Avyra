@@ -1,4 +1,5 @@
 import { CircleCheck, Download, ExternalLink, RefreshCw, RotateCw, TriangleAlert } from 'lucide-react';
+import { desktop } from '@/desktop';
 import { PageHeader } from '@/components/PageHeader';
 import { checkForUpdates, installUpdate, useAppUpdate } from '@/state/appUpdate';
 import { settingsUi } from './settingsStyles';
@@ -7,6 +8,9 @@ const button =
   'inline-flex h-8 items-center gap-1.5 rounded-pill bg-quaternary px-3.5 type-callout-emphasized text-primary transition-colors duration-150 hover:bg-white/15 disabled:opacity-50';
 const primary =
   'inline-flex h-8 items-center gap-1.5 rounded-pill bg-key px-3.5 type-callout-emphasized text-white transition-colors duration-150 hover:bg-key-rollover';
+
+/** On a Mac the update is a DMG to drag into Applications (desktop/src/updater.ts). */
+const mac = desktop?.platform === 'darwin';
 
 /** Settings → Updates: the desktop app's version, and updating it from GitHub releases. */
 export default function UpdatesSettingsPage() {
@@ -17,13 +21,19 @@ export default function UpdatesSettingsPage() {
 
   const [icon, title, detail] =
     !update?.supported
-      ? [<Download size={18} />, 'Updates', 'Updates install themselves in the installed Windows app.']
+      ? [<Download size={18} />, 'Updates', 'Updates are checked in the installed Windows and Mac apps.']
       : status === 'checking'
         ? [<RefreshCw size={18} className="animate-spin" />, 'Checking for updates…', 'Asking GitHub for the latest release.']
         : status === 'downloading'
           ? [<Download size={18} />, `Downloading Avyra ${update.version}…`, `${Math.round((update.progress ?? 0) * 100)}% · checked against GitHub’s SHA-256 before it installs`]
           : status === 'ready'
-            ? [<CircleCheck size={18} className="text-green" />, `Avyra ${update.version} is ready`, 'Restart to install it now, or it installs when you next quit Avyra.']
+            ? [
+                <CircleCheck size={18} className="text-green" />,
+                `Avyra ${update.version} is ready`,
+                mac
+                  ? 'Install opens it and quits Avyra. Drag Avyra to Applications and choose Replace.'
+                  : 'Restart to install it now, or it installs when you next quit Avyra.',
+              ]
             : status === 'error'
               ? [<TriangleAlert size={18} />, 'Couldn’t check for updates', update.error ?? 'Try again in a moment.']
               : status === 'latest'
@@ -46,7 +56,7 @@ export default function UpdatesSettingsPage() {
             {update?.supported &&
               (status === 'ready' ? (
                 <button type="button" className={primary} onClick={() => void installUpdate()}>
-                  <RotateCw size={14} /> Restart
+                  <RotateCw size={14} /> {mac ? 'Install' : 'Restart'}
                 </button>
               ) : (
                 <button type="button" className={button} disabled={busy} onClick={() => void checkForUpdates()}>

@@ -819,7 +819,7 @@ export function FullScreenPlayer() {
         <span className="h-1 w-9 rounded-pill bg-white/30 transition-[width,background-color] duration-150 group-hover/grabber:w-11 group-hover/grabber:bg-white/55 group-focus-visible/grabber:bg-white/65" />
       </button>
 
-      <button ref={close} data-fs-corner className={`${corner} top-4 left-5`} aria-label="Close" onClick={() => setFullScreen(false)}>
+      <button ref={close} data-fs-corner className={`${corner} top-4 ${desktop?.platform === 'darwin' ? 'left-[88px]' : 'left-5'}`} aria-label="Close" onClick={() => setFullScreen(false)}>
         <ChevronDown size={22} />
       </button>
       {/* The music video's quality, just inside the full-screen button. */}

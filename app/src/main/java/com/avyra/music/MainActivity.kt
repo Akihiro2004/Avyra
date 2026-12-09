@@ -2024,6 +2024,26 @@ private fun AvyraApp(
     val addSongsToQueue: (List<Song>) -> Unit = { songs -> queueSongs(songs, false) }
     val playSongsNext: (List<Song>) -> Unit = { songs -> queueSongs(songs, true) }
 
+    /**
+     * A menu's "Start Listen together": plays [songs] here (none for the song
+     * already playing), starts a party around it, and opens the party page.
+     */
+    val startPartyWith: (List<Song>) -> Unit = { songs ->
+        if (songs.isNotEmpty()) {
+            QueueShuffle.disableForNextQueue()
+            play(songs, 0)
+        }
+        scope.launch {
+            ListenTogether.createParty()
+                .onSuccess {
+                    Toast.makeText(context, R.string.listen_together_party_started, Toast.LENGTH_SHORT).show()
+                    dismissPlayer()
+                    navigator.pushAll(AppRoute.Settings, AppRoute.ListenTogether)
+                }
+                .onFailure { Toast.makeText(context, it.message ?: "", Toast.LENGTH_SHORT).show() }
+        }
+    }
+
     // ---- Links from outside the app ----
 
     /**
@@ -4958,6 +4978,25 @@ private fun AvyraApp(
                 onOpenArtist = { id ->
                     openPage(id, song.artist, context.getString(R.string.artist), BrowseType.ARTIST)
                 },
+                onListenTogether = {
+                    songActions = null
+                    dismissPlayer()
+                    navigator.pushAll(AppRoute.Settings, AppRoute.ListenTogether)
+                },
+                onStartListenTogether = {
+                    songActions = null
+                    startPartyWith(if (fromPlayer) emptyList() else listOf(song))
+                },
+                // The song playing (or one in the queue) is already the party's.
+                onPlayForEveryone = if (fromPlayer || fromQueue) {
+                    null
+                } else {
+                    {
+                        songActions = null
+                        QueueShuffle.disableForNextQueue()
+                        play(listOf(song), 0)
+                    }
+                },
                 // The player backfills its own track; any other row is
                 // looked up as the menu opens — see `needsLinks` above.
                 resolvingLinks = if (fromPlayer && !fromQueue) linksLoading else needsLinks && menuLinksLoading,
@@ -5623,6 +5662,7 @@ private fun AvyraApp(
                 startRenaming = browseRenameInSheet,
                 onPlayNext = act(playSongsNext),
                 onAddToQueue = act(addSongsToQueue),
+                onStartListenTogether = act { songs -> startPartyWith(songs) },
                 onPlay = act { songs ->
                     QueueShuffle.disableForNextQueue()
                     play(songs, 0)

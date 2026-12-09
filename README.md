@@ -27,8 +27,11 @@
 | **Android phone** | `app-prod-release.apk` | In the app, from Settings |
 | **Android TV / Google TV** | `AvyraTV-<version>-universal.apk`, or the build for your TV's processor | In the app |
 | **Windows** | `Avyra-Setup-<version>.exe` | In the app: Settings → Updates |
+| **Mac** | `Avyra-Setup-<version>-mac-arm64.dmg` (Apple silicon) or `-mac-x64.dmg` (Intel) | In the app: Settings → Updates |
 
 Each device is only told about a release that includes its own installer. Every file's SHA-256 is listed in `SHA256SUMS.txt`, and the desktop app checks the hash before it installs an update.
+
+Avyra for Mac isn't signed with an Apple Developer ID yet. The first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
 
 ## Screenshots
 

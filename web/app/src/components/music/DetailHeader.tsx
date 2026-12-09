@@ -1,4 +1,5 @@
 import { Check, Plus, Shuffle, Square } from 'lucide-react';
+import { NOT_ALLOWED, partyLabels, usePartyMenu } from '@/party/partyMenu';
 import { useState } from 'react';
 import { StickyNav } from '@/components/StickyNav';
 import { PrefetchLink } from '@/components/PrefetchLink';
@@ -48,6 +49,8 @@ export const detailButton = {
  * artist, metadata, a three-line description, then Shuffle · Play.
  */
 export function DetailHeader({ info, onPlay, onShuffle, canPlay, extra, motion, source, download }: DetailHeaderProps) {
+  const party = usePartyMenu();
+  const labels = partyLabels(party.inParty);
   const [expanded, setExpanded] = useState(false);
   const signedIn = useSignedIn();
   const setSaved = useSetListSaved();
@@ -126,12 +129,23 @@ export function DetailHeader({ info, onPlay, onShuffle, canPlay, extra, motion, 
           </div>
         )}
         <div className="mt-3.5 flex items-center gap-3.5 self-end [grid-area:actions]">
-          <button className={detailButton.circle} aria-label="Shuffle" onClick={onShuffle} disabled={!canPlay}>
+          <button
+            className={detailButton.circle}
+            aria-label={labels.shuffle}
+            title={party.canPlayNow ? labels.shuffle : NOT_ALLOWED}
+            onClick={onShuffle}
+            disabled={!canPlay || !party.canPlayNow}
+          >
             <Shuffle size={18} strokeWidth={2.2} />
           </button>
-          <button className={detailButton.pill} onClick={onPlay} disabled={!canPlay}>
+          <button
+            className={detailButton.pill}
+            title={party.canPlayNow ? undefined : NOT_ALLOWED}
+            onClick={onPlay}
+            disabled={!canPlay || !party.canPlayNow}
+          >
             <PlayIcon size={18} />
-            <span>Play</span>
+            <span>{labels.play}</span>
           </button>
           {library && (
             <button

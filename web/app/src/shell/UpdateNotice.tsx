@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { desktop } from '@/desktop';
 import { LogoMark } from '@/components/icons/LogoMark';
 import { installUpdate, useAppUpdate } from '@/state/appUpdate';
 
@@ -7,6 +8,9 @@ import { installUpdate, useAppUpdate } from '@/state/appUpdate';
  * restarts into it (once the download, already under way, has finished);
  * Later puts it away for this run, and the update installs on quit anyway.
  */
+/** A Mac update opens its DMG and quits; Windows restarts into it (desktop/src/updater.ts). */
+const mac = desktop?.platform === 'darwin';
+
 export function UpdateNotice() {
   const update = useAppUpdate();
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -24,7 +28,9 @@ export function UpdateNotice() {
   const percent = Math.round((update?.progress ?? 0) * 100);
   const detail = wanted
     ? status === 'ready'
-      ? 'Restarting…'
+      ? mac
+        ? 'Opening the installer…'
+        : 'Restarting…'
       : `Getting it ready… ${percent}%`
     : 'A new version is ready to install.';
 
