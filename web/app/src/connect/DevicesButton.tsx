@@ -1,43 +1,16 @@
 import { Check, Laptop, Loader2, MonitorSmartphone, Settings, Smartphone, Tablet } from 'lucide-react';
 import { useNavigate } from 'react-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect } from 'react';
 import type { ConnectDevice } from '@avyra/shared/connect';
-import { Menu } from '@/components/Menu';
 import { cancelPairing, pairWith, rescan, takeBack, transferTo, useConnect } from './session';
 
 /**
- * The player pill's devices button, as Spotify's "Connect to a device": where
- * the music is playing, and the phones on this network it could play on.
- * Lit while a phone is the one playing. Pairing starts here, and its code
- * shows here until the phone accepts.
+ * Avyra Connect's "Connect to a device", opened from the player's ⋯ menu
+ * (TrackMenu): where the music is playing, and the phones on this network it
+ * could play on. Pairing starts here, and its code shows here until the phone
+ * accepts.
  */
-export function DevicesButton({ className }: { className: string }) {
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const ref = useRef<HTMLButtonElement>(null);
-  const remote = useConnect((s) => s.remote);
-  const enabled = useConnect((s) => s.snapshot?.enabled ?? false);
-  if (!enabled && !remote) return null;
-  return (
-    <>
-      <button
-        ref={ref}
-        className={className}
-        aria-label="Devices"
-        aria-pressed={remote !== null || anchor !== null}
-        onClick={() => setAnchor(anchor ? null : ref.current)}
-      >
-        <Smartphone size={18} strokeWidth={1.75} className={remote ? 'text-[var(--color-key,#fa2d48)]' : undefined} />
-      </button>
-      {anchor && (
-        <Menu anchor={anchor} placement="above-end" label="Devices" onClose={() => setAnchor(null)} panelClassName="w-[300px]">
-          <DevicesPanel onDone={() => setAnchor(null)} />
-        </Menu>
-      )}
-    </>
-  );
-}
-
-function DevicesPanel({ onDone }: { onDone: () => void }) {
+export function DevicesPanel({ onDone }: { onDone: () => void }) {
   const navigate = useNavigate();
   const snapshot = useConnect((s) => s.snapshot);
   const remote = useConnect((s) => s.remote);

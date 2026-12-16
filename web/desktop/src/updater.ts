@@ -12,9 +12,9 @@
 
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, dialog, net, shell, type WebContents } from 'electron';
+import { app, dialog, net, Notification, shell, type WebContents } from 'electron';
 
 declare const __UPDATE_API_URL__: string;
 
@@ -205,14 +205,67 @@ function install(file: string, relaunch: boolean): void {
   spawn(file, relaunch ? ['/S', '--force-run'] : ['/S'], { detached: true, stdio: 'ignore' }).unref();
 }
 
+/**
+ * Windows installs silently, with nothing on screen for 20 seconds or so. Opened
+ * again in that gap, the old Avyra offered the same update again and was then
+ * closed by the installer, which read as an update that loops and fails. So the
+ * install leaves this note, and an Avyra opened while it runs steps aside.
+ */
+const installingNote = () => join(updateDir(), 'installing.json');
+const INSTALL_TAKES_MS = 3 * 60_000;
+
+/** Whether [note] says an update past [current] started installing moments ago. */
+export function stillInstalling(note: { version?: string; at?: number } | null, current: string, now = Date.now()): string | null {
+  if (!note?.version || typeof note.at !== 'number') return null;
+  return isNewer(note.version, current) && now - note.at >= 0 && now - note.at < INSTALL_TAKES_MS ? note.version : null;
+}
+
+/**
+ * At launch, before any window: true when this is the old Avyra opened while
+ * its update installs. Says so, and the caller quits; the installer opens the
+ * new one when it's done.
+ */
+export async function openedMidInstall(): Promise<boolean> {
+  if (isMac || !app.isPackaged) return false;
+  let note = null;
+  try {
+    note = JSON.parse(readFileSync(installingNote(), 'utf8'));
+  } catch {
+    return false;
+  }
+  const version = stillInstalling(note, app.getVersion());
+  if (!version) {
+    rmSync(installingNote(), { force: true });
+    return false;
+  }
+  await dialog.showMessageBox({
+    type: 'info',
+    title: 'Avyra update',
+    message: `Avyra is updating to ${version}.`,
+    detail: 'It opens by itself in a few seconds.',
+    buttons: ['OK'],
+    noLink: true,
+  });
+  return true;
+}
+
 /** Installs the downloaded update now and starts Avyra again. */
 export function installNow(): boolean {
   if (!ready) return false;
-  const { file } = ready;
+  const { file, version } = ready;
   ready = null;
   // macOS: quit only once Finder has the DMG, or the open can be lost with the app.
   if (isMac) void shell.openPath(file).then(() => app.quit());
   else {
+    try {
+      writeFileSync(installingNote(), JSON.stringify({ version, at: Date.now() }));
+    } catch {
+      // Only the reopen guard is lost.
+    }
+    // The window goes away now and the new one takes a while: say what's happening.
+    if (Notification.isSupported()) {
+      new Notification({ title: `Updating Avyra to ${version}`, body: 'It opens by itself in a few seconds.', silent: true }).show();
+    }
     install(file, true);
     app.quit();
   }

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight, Minus, MoreHorizontal, Plus, SlidersHorizontal, Users } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Minus, MoreHorizontal, Plus, SlidersHorizontal, Smartphone, Users } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import {
@@ -58,6 +58,8 @@ import { downloadTrack, removeDownload, useDownloads } from '@/playback/download
 import { isLocalMusicKey, useIsDownloaded } from '@/playback/localAudio';
 import { isLocalPlaylistId } from '@/data/music/collections';
 import { PlaylistPicker } from './PlaylistPicker';
+import { DevicesPanel } from '@/connect/DevicesButton';
+import { useConnect } from '@/connect/session';
 import { desktop } from '@/desktop';
 import type { QueueSource } from '@/playback/queue/timeline';
 import {
@@ -93,7 +95,7 @@ import { useUi } from '@/state/ui';
 
 export type TrackMenuVariant = 'outside' | 'now-playing';
 /** The menu's page: the full list, or straight to one of its sub-lists (the player shortcuts open those). */
-export type TrackMenuView = 'main' | 'playlists' | 'sleep-timer' | 'lyrics-offset';
+export type TrackMenuView = 'main' | 'playlists' | 'sleep-timer' | 'lyrics-offset' | 'devices';
 
 const isAddonKey = (videoId: string) => videoId.startsWith('src:');
 
@@ -540,6 +542,9 @@ export function TrackMenuItems({
   const removeFromPlaylist = useRemoveFromPlaylist();
   const removeFromHistory = useRemoveFromHistory();
   const party = usePartyMenu();
+  // Avyra Connect: offered once it's on, or while a phone is the one playing.
+  const connectOn = useConnect((s) => s.snapshot?.enabled ?? false);
+  const remoteName = useConnect((s) => (s.remote ? (s.snapshot?.devices.find((d) => d.id === s.remote)?.name ?? 'phone') : null));
 
   if (view === 'playlists') {
     return <PlaylistPicker tracks={[track]} onDone={onClose} onBack={() => setView('main')} />;
@@ -549,6 +554,17 @@ export function TrackMenuItems({
   }
   if (view === 'lyrics-offset') {
     return <LyricsOffsetChoices onBack={() => setView('main')} />;
+  }
+  if (view === 'devices') {
+    return (
+      <>
+        <MenuItem icon={<ChevronLeft size={14} />} onSelect={() => setView('main')}>
+          Back
+        </MenuItem>
+        <MenuSeparator />
+        <DevicesPanel onDone={onClose} />
+      </>
+    );
   }
 
   const { playNext, addToQueue, startRadio } = usePlayer.getState();
@@ -709,6 +725,16 @@ export function TrackMenuItems({
       {nowPlaying && (
         <>
           <MenuSeparator />
+          {(connectOn || remoteName) && (
+            <MenuItem
+              icon={<Smartphone size={17} strokeWidth={1.75} />}
+              description={remoteName ? `Playing on ${remoteName}` : null}
+              trailing={<ChevronRight size={14} />}
+              onSelect={() => setView('devices')}
+            >
+              Devices
+            </MenuItem>
+          )}
           <MenuItem
             icon={<SlidersIcon size={17} />}
             description={lyricsOffsetMs !== 0 ? formatLyricsOffset(lyricsOffsetMs) : null}

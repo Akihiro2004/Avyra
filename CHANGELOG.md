@@ -2,6 +2,27 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.14
+
+A smoother update on Windows, and a tidier player bar.
+
+### Changed
+
+- **Devices is in the ⋯ menu.** The phone button left the player bar: open ⋯ in the player and choose **Devices** to play on a paired phone or pair a new one. It shows up once Connect to Phone is on, and says which phone is playing.
+
+### Fixed
+
+- **Updating on Windows no longer looks stuck.** After you press Update, Avyra closes and installs the new version in the background, then opens again by itself after about 20 seconds. A notification now says so. Opening Avyra during those seconds used to show the old version asking to update again; now it says the update is still installing and steps aside.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.14.exe`. Avyra 1.1.13 for Windows updates itself from Settings → Updates: press Update once and give it about 20 seconds to reopen.
+- **Mac:** `Avyra-Setup-1.1.14-mac-arm64.dmg` (Apple silicon) or `Avyra-Setup-1.1.14-mac-x64.dmg` (Intel). They're added to the release a few minutes after it's published. Avyra isn't signed with an Apple Developer ID yet, so the first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.14-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.13
 
 Your phone and computer work together now. Also new: karaoke, Bit-Perfect audio on Windows, and more lyrics sources.

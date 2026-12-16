@@ -38,7 +38,7 @@ import { configFlush, configGet, configSet } from './configStore';
 import { playbackFlush, playbackGet, playbackSaveNow, playbackSet } from './playbackStore';
 import { collectionsGet, collectionsSet } from './collectionsStore';
 import { browserWindows, closeBrowserWindow, openBrowserWindow, openExternally, opensInApp } from './windows';
-import { checkForUpdates, installNow, startUpdater, updateState } from './updater';
+import { checkForUpdates, installNow, openedMidInstall, startUpdater, updateState } from './updater';
 import {
   disposeExclusiveSync,
   getExclusiveCapabilities,
@@ -482,6 +482,8 @@ async function serveDesktopSettings(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  // Opened while its own update installs: the installer starts the new one (updater.ts).
+  if (await openedMidInstall()) return app.exit(0);
   serveRenderer();
   ensureAppFolders();
   serveAddonMedia(PAGE_ORIGIN);

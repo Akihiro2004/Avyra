@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ app: {}, dialog: {}, net: {}, shell: {} }));
+vi.mock('electron', () => ({ app: {}, dialog: {}, net: {}, Notification: {}, shell: {} }));
 (globalThis as { __UPDATE_API_URL__?: string }).__UPDATE_API_URL__ = '';
 
-const { installerPattern, isNewer, listUrl, newestInstaller, pickInstaller } = await import('./updater');
+const { installerPattern, isNewer, listUrl, newestInstaller, pickInstaller, stillInstalling } = await import('./updater');
 // Explicit, so the Windows cases also pass on the Mac CI runner (the default is this machine's).
 const win = installerPattern('win32', 'x64');
 
@@ -12,6 +12,16 @@ const release = (tag: string, assets: object[]) => ({ tag_name: tag, html_url: '
 const setup = { name: 'Avyra-Setup-1.1.7.exe', browser_download_url: 'https://example.com/s.exe', digest };
 
 describe('updater', () => {
+  it('steps aside only for the old app opened while its update installs', () => {
+    const now = 1_000_000;
+    expect(stillInstalling({ version: '1.1.14', at: now - 10_000 }, '1.1.13', now)).toBe('1.1.14');
+    // The new app the installer opens, a stale note, and no note at all start normally.
+    expect(stillInstalling({ version: '1.1.14', at: now - 10_000 }, '1.1.14', now)).toBeNull();
+    expect(stillInstalling({ version: '1.1.14', at: now - 4 * 60_000 }, '1.1.13', now)).toBeNull();
+    expect(stillInstalling(null, '1.1.13', now)).toBeNull();
+    expect(stillInstalling({ version: '1.1.14' }, '1.1.13', now)).toBeNull();
+  });
+
   it('compares versions numerically', () => {
     expect(isNewer('v1.1.10', '1.1.9')).toBe(true);
     expect(isNewer('1.1.6', '1.1.6')).toBe(false);
