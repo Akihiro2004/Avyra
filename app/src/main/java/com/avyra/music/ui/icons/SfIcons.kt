@@ -168,6 +168,7 @@ object SfIcons {
     val Logout: ImageVector get() = Icons.AutoMirrored.Rounded.Logout
     val Miscellaneous: ImageVector get() = Icons.Rounded.MoreHoriz
     val MotionPhotosOff: ImageVector get() = Icons.Rounded.MotionPhotosOff
+    val MusicMicrophone: ImageVector get() = Icons.Rounded.Mic
     val MusicNote: ImageVector get() = Icons.Rounded.MusicNote
     val MusicOff: ImageVector get() = Icons.Rounded.MusicOff
     val Notes: ImageVector get() = Icons.AutoMirrored.Rounded.Notes

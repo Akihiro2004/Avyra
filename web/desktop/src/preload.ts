@@ -95,6 +95,89 @@ contextBridge.exposeInMainWorld('avyraDesktop', {
       ipcRenderer.on('avyra-playback:thumbar-action', handler);
       return () => ipcRenderer.removeListener('avyra-playback:thumbar-action', handler);
     },
+    updateTray: (state: {
+      hasTrack: boolean;
+      playing: boolean;
+      hasNext: boolean;
+      shuffle: boolean;
+      repeat: 'off' | 'all' | 'one';
+      muted: boolean;
+      canRate: boolean;
+      canRadio?: boolean;
+      radioActive?: boolean;
+      liked: boolean;
+      title: string | null;
+      artist: string | null;
+      artworkUrl: string | null;
+    }) => ipcRenderer.send('avyra-playback:tray', state),
+    onTrayAction: (
+      callback: (
+        action:
+          | 'togglePlay'
+          | 'previous'
+          | 'next'
+          | 'toggleShuffle'
+          | 'cycleRepeat'
+          | 'repeatOff'
+          | 'repeatAll'
+          | 'repeatOne'
+          | 'toggleMute'
+          | 'toggleLike'
+          | 'startRadio'
+          | 'openArtist'
+          | 'openSong',
+      ) => void,
+    ) => {
+      const handler = (
+        _event: unknown,
+        action:
+          | 'togglePlay'
+          | 'previous'
+          | 'next'
+          | 'toggleShuffle'
+          | 'cycleRepeat'
+          | 'repeatOff'
+          | 'repeatAll'
+          | 'repeatOne'
+          | 'toggleMute'
+          | 'toggleLike'
+          | 'startRadio'
+          | 'openArtist'
+          | 'openSong',
+      ) => callback(action);
+      ipcRenderer.on('avyra-playback:tray-action', handler);
+      return () => ipcRenderer.removeListener('avyra-playback:tray-action', handler);
+    },
+    onTrayRpc: (
+      callback: (request: { id: number; type: 'getPlaylists' } | { id: number; type: 'addToPlaylist'; playlistId: string }) => void,
+    ) => {
+      const handler = (
+        _event: unknown,
+        request: { id: number; type: 'getPlaylists' } | { id: number; type: 'addToPlaylist'; playlistId: string },
+      ) => callback(request);
+      ipcRenderer.on('avyra-playback:tray-rpc', handler);
+      return () => ipcRenderer.removeListener('avyra-playback:tray-rpc', handler);
+    },
+    sendTrayRpcResult: (result: {
+      id: number;
+      ok: boolean;
+      playlists?: { playlistId: string; title: string }[];
+      error?: string;
+    }) => ipcRenderer.send('avyra-playback:tray-rpc-result', result),
+  },
+  connect: {
+    snapshot: () => ipcRenderer.invoke('avyra-connect:snapshot'),
+    set: (change: unknown) => ipcRenderer.invoke('avyra-connect:set', change),
+    pair: (id: string) => ipcRenderer.invoke('avyra-connect:pair', id),
+    cancelPairing: () => ipcRenderer.invoke('avyra-connect:cancel-pairing'),
+    forget: (id: string) => ipcRenderer.invoke('avyra-connect:forget', id),
+    rescan: () => ipcRenderer.invoke('avyra-connect:rescan'),
+    send: (id: string, message: unknown) => ipcRenderer.invoke('avyra-connect:send', id, message),
+    onEvent: (callback: (event: unknown) => void) => {
+      const handler = (_event: unknown, value: unknown) => callback(value);
+      ipcRenderer.on('avyra-connect:event', handler);
+      return () => ipcRenderer.removeListener('avyra-connect:event', handler);
+    },
   },
   windowControls: {
     minimize: () => ipcRenderer.send('window:minimize'),
@@ -109,6 +192,24 @@ contextBridge.exposeInMainWorld('avyraDesktop', {
       const handler = (_event: unknown, value: { maximized: boolean; fullscreen: boolean }) => callback(value);
       ipcRenderer.on('avyra-desktop:window-state', handler);
       return () => ipcRenderer.removeListener('avyra-desktop:window-state', handler);
+    },
+  },
+  openExternal: (url: string) => ipcRenderer.send('avyra-desktop:open-external', url),
+  // Bit-Perfect (WASAPI Exclusive) is Windows-only: elsewhere the page sees no bridge and keeps shared output.
+  exclusiveAudio: process.platform !== 'win32' ? undefined : {
+    supported: () => ipcRenderer.invoke('avyra-exclusive:supported'),
+    capabilities: () => ipcRenderer.invoke('avyra-exclusive:capabilities'),
+    listDevices: () => ipcRenderer.invoke('avyra-exclusive:devices'),
+    state: () => ipcRenderer.invoke('avyra-exclusive:state'),
+    start: (options: unknown) => ipcRenderer.invoke('avyra-exclusive:start', options),
+    pause: () => ipcRenderer.invoke('avyra-exclusive:pause'),
+    resume: () => ipcRenderer.invoke('avyra-exclusive:resume'),
+    seek: (sec: number) => ipcRenderer.invoke('avyra-exclusive:seek', sec),
+    stop: () => ipcRenderer.invoke('avyra-exclusive:stop'),
+    onStateChange: (callback: (state: unknown) => void) => {
+      const handler = (_event: unknown, state: unknown) => callback(state);
+      ipcRenderer.on('avyra-exclusive:state', handler);
+      return () => ipcRenderer.removeListener('avyra-exclusive:state', handler);
     },
   },
 });

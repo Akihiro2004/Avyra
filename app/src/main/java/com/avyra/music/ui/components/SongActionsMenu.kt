@@ -59,10 +59,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.avyra.music.data.model.ArtistRef
 import com.avyra.music.data.model.LikeStatus
 import com.avyra.music.data.model.ROW_ART_PX
 import com.avyra.music.data.model.Song
+import com.avyra.music.data.model.usesDeviceLikes
 import com.avyra.music.data.model.artworkAt
+import com.avyra.music.data.model.openableArtists
 import com.avyra.music.data.webdav.WebDavUploads
 import com.avyra.music.download.DownloadState
 import com.avyra.music.download.Downloads
@@ -82,9 +85,8 @@ import java.util.Locale
  * always the fallback for "I meant to do something with this song".
  *
  * Everything that writes to the account is hidden outright when [signedIn] is
- * false rather than shown and refused. A track playing from a local file or a
- * finished download (`song.localUri != null`) carries no YouTube identity to
- * rate, fetch again or share, so it gets the offline player's rows instead:
+ * false rather than shown and refused. Device files and downloaded source tracks
+ * without a YouTube identity get the offline player's rows instead:
  * Like and Add to playlist against the device's own playlists (see
  * [com.avyra.music.data.OfflinePlaylists]), signed in or not.
  *
@@ -120,7 +122,12 @@ fun SongActionsMenu(
     onToggleDislike: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onOpenAlbum: (String) -> Unit,
-    onOpenArtist: (String) -> Unit,
+    /**
+     * Every credited artist whose own page can be opened, in byline order —
+     * see [openableArtists]. The host decides whether one artist opens
+     * straight away or a collaboration gets a picker.
+     */
+    onOpenArtist: (List<ArtistRef>) -> Unit,
     modifier: Modifier = Modifier,
     onRemoveFromPlaylist: (() -> Unit)? = null,
     /** Starts picking several songs on the page, this one first. Null hides the tile. */
@@ -211,9 +218,8 @@ fun SongActionsMenu(
     val palette = neutralMenuPalette()
     val liked = likeStatus == LikeStatus.LIKE
     val disliked = likeStatus == LikeStatus.DISLIKE
-    // A local file or a finished download has no YouTube identity behind it to
-    // rate, save, queue into a playlist, fetch again, or share a link for.
-    val isOffline = song.localUri != null
+    // This is about the rating identity, not whether local bytes exist.
+    val isOffline = song.usesDeviceLikes(signedIn)
 
     val rows: @Composable ColumnScope.() -> Unit = {
         // Groups are drawn as they turn out to have something in them, and the
@@ -254,6 +260,19 @@ fun SongActionsMenu(
                     IosMenuQuickAction(icon = SfIcons.Check, label = stringResource(R.string.queue_select), onClick = it)
                 }
             }
+        }
+
+        // Remove from history — only shown when opened from the History screen
+        // and the track has a feedback token. Sits at the top of the action
+        // list, directly below the quick actions and above Convert to video.
+        onRemoveFromHistory?.let {
+            if (startsGroup()) IosMenuSeparator()
+            ActionRow(
+                icon = SfIcons.History,
+                label = stringResource(R.string.remove_from_history),
+                accent = palette.accent,
+                onClick = it,
+            )
         }
 
         // Leads the list whenever it's available: which recording is playing
@@ -303,7 +322,7 @@ fun SongActionsMenu(
             }
         }
 
-        // The account's rows, or for a local file or download the offline
+        // The account's rows, or for a device-like song the offline
         // player's own pair: a heart that files the track under this device's
         // Liked playlist, and the device's playlists. [likeStatus] is that
         // playlist's answer there, not YouTube's, and neither needs an account.
@@ -400,15 +419,7 @@ fun SongActionsMenu(
                 onClick = it,
             )
         }
-        WebDavUploadRow(song, palette, isOffline, onUploadToWebDav)
-        onRemoveFromHistory?.let {
-            ActionRow(
-                icon = SfIcons.History,
-                label = stringResource(R.string.remove_from_history),
-                accent = palette.accent,
-                onClick = it,
-            )
-        }
+        WebDavUploadRow(song, palette, song.localUri != null, onUploadToWebDav)
 
         if (startsGroup()) IosMenuSeparator()
         // Names where each one leads under it, as a menu's "Go to" does.
@@ -423,16 +434,18 @@ fun SongActionsMenu(
                 description = song.albumName,
             ) { onOpenAlbum(id) }
         }
-        when (val id = song.artistId) {
-            null -> if (resolvingLinks) {
+        val creditedArtists = song.openableArtists()
+        if (creditedArtists.isEmpty()) {
+            if (resolvingLinks) {
                 LoadingActionRow(SfIcons.Artist, stringResource(R.string.open_artist), palette)
             }
-            else -> ActionRow(
+        } else {
+            ActionRow(
                 SfIcons.Artist,
                 stringResource(R.string.open_artist),
                 accent = palette.accent,
                 description = song.artist.takeIf { it.isNotBlank() },
-            ) { onOpenArtist(id) }
+            ) { onOpenArtist(creditedArtists) }
         }
         ActionRow(SfIcons.Info, stringResource(R.string.song_info), accent = palette.accent) {
             showingSongInfo = true

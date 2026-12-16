@@ -5,7 +5,9 @@ import type { Parsed } from './parse';
 import * as providers from './providers';
 import { enabledSources, useLyricsSettings } from './settings';
 import { artistForLyricsSearch, forLyricsSearch, sourceById, type LyricsSourceId } from './sources';
+import { writeLrc } from './lrc';
 import { writeTtml } from './ttml';
+import { desktop } from '@/desktop';
 
 /**
  * Where the player gets its lyrics: a port of LyricsRepository.kt.
@@ -39,6 +41,10 @@ export interface LyricsResult {
   lines: LyricLine[];
   /** What am-lyrics renders: the provider's own TTML, or ours written from the lines. */
   ttml: string;
+  /** The provider's `.lrc` document, or serialized `.lrc` from the lines. */
+  lrc?: string;
+  /** Native wire format the winning provider returned (`ttml` vs `lrc`). */
+  rawFormat?: 'ttml' | 'lrc';
   wordSynced: boolean;
   synced: boolean;
 }
@@ -67,11 +73,14 @@ export function forgetLyrics() {
 
 function toResult(source: LyricsSourceId, parsed: Parsed): LyricsResult {
   const lines = withBackgroundVocals(parsed.lines);
+  const rawFormat: 'ttml' | 'lrc' = parsed.ttml !== null ? 'ttml' : 'lrc';
   return {
     source,
     label: sourceById(source)?.label ?? source,
     lines,
     ttml: parsed.ttml ?? writeTtml(lines),
+    lrc: parsed.lrc ?? writeLrc(lines),
+    rawFormat,
     wordSynced: lines.some((l) => l.words.length),
     synced: lines.some((l) => l.timeMs > 0 || l.words.length),
   };
@@ -89,6 +98,30 @@ function localResult(found: LocalLyrics): LyricsResult {
     ttml: found.ttml ?? writeTtml(found.lines),
     wordSynced: found.lines.some((l) => l.words.length),
     synced: found.lines.some((l) => l.timeMs > 0 || l.words.length),
+  };
+}
+
+/**
+ * Another device's lookup of the same track (Avyra Connect's phone): a
+ * result or null for "none anywhere", or undefined when there was nobody to
+ * ask or no answer in time, which leaves the lookup to this computer.
+ */
+export type PeerLyrics = (track: LyricsTrack) => Promise<LyricsResult | null | undefined>;
+let peerLyrics: PeerLyrics | null = null;
+
+export function setPeerLyrics(peer: PeerLyrics | null) {
+  peerLyrics = peer;
+}
+
+/** A result built from lines another device already found and cleaned up. */
+export function sharedResult(source: LyricsSourceId, label: string, lines: LyricLine[]): LyricsResult {
+  return {
+    source,
+    label,
+    lines,
+    ttml: writeTtml(lines),
+    wordSynced: lines.some((l) => l.words.length),
+    synced: lines.some((l) => l.timeMs > 0 || l.words.length),
   };
 }
 
@@ -115,12 +148,23 @@ async function lookupOnline(
   { only, onSource }: { only?: LyricsSourceId; onSource?: LookupOptions['onSource'] },
 ): Promise<LyricsResult | null> {
   const sequence = only ? [only] : enabledSources();
-  if (!sequence.length) return null;
   const { preferSyllables } = useLyricsSettings.getState();
   // preferSyllables picks a different winner from the same answers, so it is part of the key.
   const key = `${track.videoId}|${track.durationMs}|${track.title}|${track.artist}|${only ?? ''}|${sequence.join(',')}|${preferSyllables}`;
   const cached = cache.get(key);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.result;
+
+  // One device asks the lyrics servers, not two: a connected phone answers
+  // from its own lookup. A provider picked by hand is still asked from here.
+  if (!only && peerLyrics) {
+    const shared = await peerLyrics(track).catch(() => undefined);
+    if (shared !== undefined) {
+      if (shared && !isLocalSource(shared.source)) onSource?.(shared.source as LyricsSourceId, 'found');
+      cache.set(key, { at: Date.now(), result: shared });
+      return shared;
+    }
+  }
+  if (!sequence.length) return null;
 
   const query: providers.LyricsQuery = {
     videoId: track.videoId,
@@ -162,6 +206,10 @@ async function lookupOnline(
         return providers.betterLyrics(query);
       case 'better-lyrics-portato':
         return providers.betterLyricsPortato(query);
+      case 'paxsenix':
+        return providers.paxSenix(query);
+      case 'paxsenix-musixmatch':
+        return providers.paxSenixMusixmatch(query);
       case 'lyrics-plus':
         return providers.lyricsPlus(query);
       case 'unison':

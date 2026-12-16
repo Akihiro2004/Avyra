@@ -5,6 +5,7 @@ import com.avyra.music.playback.SoundEffectsProcessor
 import android.util.Log
 import com.avyra.music.BuildConfig
 import com.avyra.music.playback.EqualizerProcessor
+import com.avyra.music.playback.KaraokeProcessor
 import com.avyra.music.playback.LoudnessProcessor
 import com.avyra.music.playback.SpatialAudioProcessor
 import com.avyra.music.playback.TransitionFilterProcessor
@@ -12,7 +13,7 @@ import com.avyra.music.playback.TransitionFilterProcessor
 /**
  * Composite DSP chain executing Avyra's custom audio processors in their canonical sequence:
  *
- * AudioBlock(Float32) -> SpatialAudioProcessor -> EqualizerProcessor
+ * AudioBlock(Float32) -> KaraokeProcessor -> SpatialAudioProcessor -> EqualizerProcessor
  *   -> SoundEffectsProcessor -> TransitionFilterProcessor -> LoudnessProcessor
  *   -> AudioBlock(Float32)
  *
@@ -39,6 +40,8 @@ class DspChain(
     val equalizer: EqualizerProcessor = EqualizerProcessor(),
     val transition: TransitionFilterProcessor = TransitionFilterProcessor(),
     val loudness: LoudnessProcessor = LoudnessProcessor(),
+    /** First: the vocal mask was computed from the track as decoded, before any shaping. */
+    val karaoke: KaraokeProcessor = KaraokeProcessor(),
     /** Clarity, Bass, Ambience and Dynamic Boost, after the listener's EQ. */
     val effects: SoundEffectsProcessor = SoundEffectsProcessor(),
     /** Whether this chain's player is the one being heard — only it feeds [SpectrumTap]. */
@@ -50,6 +53,7 @@ class DspChain(
 
     override fun configure(sampleRate: Int, channelCount: Int) {
         this.currentSampleRate = sampleRate
+        karaoke.configure(sampleRate, channelCount)
         spatial.configure(sampleRate, channelCount)
         equalizer.configure(sampleRate, channelCount)
         effects.configure(sampleRate, channelCount)
@@ -59,6 +63,7 @@ class DspChain(
 
     /** A new track has begun gaplessly on this sink; see [LoudnessProcessor.onStreamBoundary]. */
     fun onStreamBoundary() {
+        karaoke.onStreamBoundary()
         loudness.onStreamBoundary()
     }
 
@@ -85,6 +90,7 @@ class DspChain(
             }
         }
 
+        karaoke.process(block)
         spatial.process(block)
         equalizer.process(block)
         effects.process(block)
@@ -104,6 +110,7 @@ class DspChain(
 
     @Suppress("DEPRECATION")
     override fun flush() {
+        karaoke.flush()
         spatial.flush()
         equalizer.flush()
         effects.reset()
@@ -113,6 +120,7 @@ class DspChain(
 
     override fun reset() {
         processCounter = 0L
+        karaoke.reset()
         spatial.reset()
         equalizer.reset()
         effects.reset()

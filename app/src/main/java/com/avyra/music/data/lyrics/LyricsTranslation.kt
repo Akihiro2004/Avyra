@@ -85,6 +85,29 @@ object LyricsTranslation {
 
     /** A batch's answer, cut back into one string per line it was sent. */
     internal fun splitMarked(body: String): List<String> = body.split(markerRegex).map(String::trim)
+
+    /**
+     * A romanized batch, cut back into [count] lines, or null if a marker is
+     * missing. Google's romanizer (`dt=rm`) drops the private-use characters
+     * around each marker and keeps only its digits: "Wǒ ài nǐ\n0001\nyuèliàng…"
+     * for Chinese, "Kiminonaha  0001  yoru ni kakeru" for Japanese. So
+     * [splitMarked] found one part and every multi-line song came back
+     * Unavailable. The markers are found here by their numbers, in order, so a
+     * lyric's own "2024" is never taken for one unless it is exactly the next.
+     */
+    internal fun splitRomanized(body: String, count: Int): List<String>? {
+        val parts = ArrayList<String>(count)
+        var from = 0
+        for (index in 1 until count) {
+            val digits = index.toString().padStart(4, '0')
+            val hit = Regex("(?<!\\d)[\\uE000\\uE001]?$digits[\\uE000\\uE001]?(?!\\d)").find(body, from)
+                ?: return null
+            parts += body.substring(from, hit.range.first).trim()
+            from = hit.range.last + 1
+        }
+        parts += body.substring(from).trim()
+        return parts
+    }
     private val json = Json { ignoreUnknownKeys = true }
     private val diskMutex = Mutex()
     private val memory = object {
@@ -407,8 +430,8 @@ object LyricsTranslation {
                 segment.jsonArray.getOrNull(3)?.jsonPrimitive?.contentOrNull.orEmpty()
             }
             val source = root.getOrNull(2)?.jsonPrimitive?.contentOrNull.orEmpty()
-            val parts = splitMarked(romanizedBody)
-            if (source.isBlank() || parts.size != batch.slots.size || parts.any { it.isBlank() }) {
+            val parts = splitRomanized(romanizedBody, batch.slots.size)
+            if (source.isBlank() || parts == null || parts.any { it.isBlank() }) {
                 return@runCatching null
             }
             BatchAnswer(parts, source, batch.payload.length)

@@ -392,7 +392,7 @@
     <string name="blocking">차단 중</string>
     <string name="crossfade">크로스페이드</string>
     <string name="crossfade_subtitle">현재 곡과 다음 곡을 부드럽게 연결합니다</string>
-    <string name="automix">Automix [베타]</string>
+    <string name="automix">Automix</string>
     <string name="automix_overview">Automix 개요</string>
     <string name="automix_performance">Automix 성능</string>
     <string name="automix_performance_subtitle">백그라운드 분석에 사용할 CPU 자원을 설정합니다</string>
@@ -414,8 +414,8 @@
     <string name="hide_home_moods">분위기 찾기 숨기기</string>
     <string name="square_video_thumbnails">정사각형 동영상 썸네일</string>
     <string name="square_video_thumbnails_subtitle">플레이어를 포함한 모든 화면에서 뮤직비디오를 정사각형으로 표시합니다</string>
-    <string name="prefer_music_only">오디오 버전 우선 재생</string>
-    <string name="prefer_music_only_subtitle">뮤직비디오를 오디오 버전으로 재생하고, Automix와 크로스페이드가 작동하도록 대기열의 다음 곡도 미리 변환합니다</string>
+    <string name="prefer_music_only">뮤직비디오를 오디오 트랙으로 대체</string>
+    <string name="prefer_music_only_subtitle">동영상 대신 오디오 트랙을 재생합니다. 설치된 애드온을 먼저 시도한 다음 YouTube Music 오디오 버전을 사용하며, 다음 대기열 트랙은 미리 준비합니다.</string>
     <string name="smart_version_alignment">스마트 오디오 정렬</string>
     <string name="smart_version_alignment_subtitle">오디오 파형을 분석해 재생 위치를 정확하게 맞춥니다</string>
     <string name="equalizer">이퀄라이저</string>
@@ -762,7 +762,7 @@
     <string name="scrobble_timing">스크로블 타이밍</string>
     <string name="scrobble_tracks">음악 스크로블</string>
     <string name="scrobble_tracks_subtitle">Last.fm 타임라인에 재생한 음악을 기록합니다</string>
-    <string name="scrobbling_footer">Last.fm 및 ListenBrainz에 재생 기록을 스크로블합니다.</string>
+    <string name="scrobbling_footer">Last.fm, ListenBrainz, Resonance에 재생 기록을 스크로블합니다.</string>
     <string name="scrobbling_paused_footer">이 버전에서는 Last.fm 및 ListenBrainz 연동이 잠시 중단되며 나중에 다시 지원할 예정입니다. 기존 연결은 유지됩니다.</string>
     <string name="search_this_folder">이 폴더 검색</string>
     <string name="search_this_list">이 목록 검색</string>
@@ -965,21 +965,21 @@
     <string name="version_cut_aligned">정렬됨</string>
     <string name="automix_enabled_subtitle">모든 음악 간의 전환을 타이밍에 맞춰 자연스럽게 연결합니다. 휴대전화가 뜨거워지거나 재생이 끊기면 설정을 끄세요.</string>
     <string name="automix_disabled_subtitle">슬라이더 없이 자연스러운 타이밍에 전환을 시도합니다. 저사양 기기에서는 성능이 떨어질 수 있습니다.</string>
-    <string name="automix_models_downloading">Automix 다운로드 중(%1$d MB)… %2$d%%. 완료될 때까지 곡은 일반 크로스페이드로 넘어갑니다.</string>
-    <string name="automix_model">Automix 모델</string>
-    <string name="automix_model_missing">다운로드되지 않았습니다. Automix를 켜면 받아오며, 지금 다운로드할 수도 있습니다.</string>
+    <string name="automix_models_downloading">모델 다운로드 중(%1$d MB)… %2$d%%. 완료될 때까지 곡은 평소처럼 크로스페이드됩니다.</string>
+    <string name="automix_model">Automix 및 노래방 모델</string>
+    <string name="automix_model_missing">모두 다운로드되지 않았습니다. Automix와 노래방은 켤 때 필요한 것을 받아오며, 지금 모두 다운로드할 수도 있습니다.</string>
     <string name="automix_model_download">다운로드 (%1$d MB)</string>
     <string name="automix_model_ready">다운로드됨, 이 기기에서 %1$d MB 사용 중.</string>
     <string name="automix_models_failed">모델을 다운로드하지 못했습니다. 연결을 확인하고 다시 시도하세요.</string>
-    <string name="automix_model_delete_title">Automix 모델을 삭제할까요?</string>
-    <string name="automix_model_delete_warning">%1$d MB가 확보되고 Automix가 꺼집니다. Automix를 다시 켜면 모델을 다시 다운로드합니다.</string>
+    <string name="automix_model_delete_title">Automix 및 노래방 모델을 삭제할까요?</string>
+    <string name="automix_model_delete_warning">%1$d MB를 확보하고 Automix와 노래방을 끕니다. 다시 켜면 필요한 것을 다시 다운로드합니다.</string>
     <string name="advanced_automix">고급 Automix</string>
     <string name="advanced_automix_subtitle">DJ처럼 믹싱합니다. 비트에 맞춰 전환하며, 자연스럽게 섞기 어려운 곡은 바로 전환합니다. 별도의 추가 처리가 필요하지 않습니다.</string>
     <string name="no_lyrics_sources_enabled">없음. 가사를 가져오지 않습니다.</string>
     <string name="song_cache_large_subtitle">다운로드한 오디오를 최대 %1$s까지 저장합니다. 저장 공간을 상당히 차지할 수 있습니다.</string>
     <string name="song_cache_limit_subtitle">빠르게 탐색하고 다시 듣기 위해 다운로드한 오디오를 저장소에 유지합니다</string>
-    <string name="replay_genres_enabled_subtitle">Last.fm에서 아티스트의 장르 정보를 가져옵니다. 아티스트 이름만 전송합니다.</string>
-    <string name="replay_genres_disabled_subtitle">이 설정을 끄면 Replay 장르 차트가 숨겨집니다</string>
+    <string name="replay_genres_enabled_subtitle">MusicBrainz에 아티스트의 장르를 묻습니다. 아티스트의 이름만 전송합니다.</string>
+    <string name="replay_genres_disabled_subtitle">이 설정을 끄면 리플레이 장르 차트가 숨겨집니다</string>
     <string name="swipe_plays_next">곡을 밀어서 다음에 재생합니다</string>
     <string name="swipe_adds_to_queue">끈 경우 곡을 밀면 대기열의 맨 끝에 추가합니다</string>
     <string name="import_backup_warning">이 기기의 설정과 감상 기록을 파일의 내용으로 교체하게 됩니다. 유지하고 싶다면 먼저 현재 데이터를 내보내세요.</string>
@@ -1137,7 +1137,7 @@
     <string name="shelf_100_on_repeat">무한 반복한 곡</string>
     <string name="shelf_new_albums_singles">새 앨범 및 싱글</string>
     <string name="source_needs_lossless_output">무손실 출력 필요 · 무손실 지원 기기를 사용하세요</string>
-    <string name="source_needs_lossless_bt_codec">무손실 출력 필요 · 블루투스에서 %1$s 코덱을 사용 중입니다. 무손실 지원 기기를 사용하세요</string>
+    <string name="source_needs_lossless_bt_codec">무손실 출력 필요 · %1$s 코덱 블루투스가 켜졌습니다. 무손실 지원 기기를 사용하세요</string>
     <string name="source_needs_lossless_bt_unknown">무손실 출력 필요 · 어떤 블루투스 코덱을 사용 중인지 알 수 없습니다</string>
     <string name="source_downloads_on">다운로드 허용</string>
     <string name="source_downloads_off">스트리밍만</string>
@@ -1516,4 +1516,358 @@
     <string name="listen_together_add_to_queue">파티 대기열에 추가</string>
     <string name="listen_together_not_allowed">호스트가 허용하지 않았습니다</string>
     <string name="listen_together_party_started">파티를 시작했습니다. 코드를 공유해 친구를 초대하세요.</string>
+    <string name="auto_login_title">휴대전화에서 YouTube에 로그인하세요</string>
+    <string name="auto_login_subtitle">로그인하려면 휴대전화에서 Avyra를 여세요</string>
+    <string name="auto_empty_recents_title">최근 곡 없음</string>
+    <string name="auto_empty_recents_subtitle">재생한 곡이 여기에 나타납니다</string>
+    <string name="auto_empty_playlists_title">사용할 수 있는 재생목록 없음</string>
+    <string name="auto_empty_playlists_subtitle">연결을 확인하고 다시 시도하세요</string>
+    <string name="auto_empty_liked_title">좋아요 표시한 음악 없음</string>
+    <string name="auto_empty_liked_subtitle">좋아요 표시한 음악이 여기에 나타납니다</string>
+    <string name="auto_empty_offline_title">오프라인 저장 음악 없음</string>
+    <string name="auto_empty_offline_subtitle">휴대전화에 다운로드한 음악을 여기에서 들을 수 있습니다</string>
+    <string name="auto_unavailable_title">콘텐츠 이용 불가</string>
+    <string name="auto_unavailable_subtitle">폴더를 다시 연 뒤 재시도하세요</string>
+    <string name="episodes">에피소드</string>
+    <string name="persian">페르시아어</string>
+    <string name="speed_dial">스피드 다이얼</string>
+    <string name="speed_dial_subtitle">YouTube의 \'다시 듣기\'를 홈 맨 위에 그리드로 표시합니다</string>
+    <string name="hide_home_chips">카테고리 칩 숨기기</string>
+    <string name="customize_home">홈 맞춤설정</string>
+    <string name="customize_home_subtitle">섹션 표시, 숨기기 및 순서 변경</string>
+    <string name="home_section_top_picks">내 추천</string>
+    <string name="app_icon">앱 아이콘</string>
+    <string name="app_icon_default">기본값</string>
+    <string name="app_icon_liquid_glass" translatable="false">Liquid Glass</string>
+    <string name="app_icon_liquid_glass_dark" translatable="false">Liquid Glass Dark</string>
+    <string name="app_icon_liquid_glass_clear" translatable="false">Liquid Glass Clear</string>
+    <string name="app_icon_liquid_glass_clear_dark" translatable="false">Liquid Glass Clear Dark</string>
+    <string name="app_icon_samsung_glass" translatable="false">Samsung Glass</string>
+    <string name="app_icon_samsung_glass_dark" translatable="false">Samsung Glass Dark</string>
+    <string name="app_icon_samsung_glass_clear" translatable="false">Samsung Glass Clear</string>
+    <string name="app_icon_samsung_glass_clear_dark" translatable="false">Samsung Glass Clear Dark</string>
+    <string name="app_icon_pixel_glass" translatable="false">Pixel Glass</string>
+    <string name="app_icon_pixel_glass_dark" translatable="false">Pixel Glass Dark</string>
+    <string name="app_icon_pixel_glass_clear" translatable="false">Pixel Glass Clear</string>
+    <string name="app_icon_pixel_glass_clear_dark" translatable="false">Pixel Glass Clear Dark</string>
+    <string name="hide_player_handle">플레이어 핸들 숨김</string>
+    <string name="hide_player_handle_subtitle">메인 플레이어 상단의 막대를 제거합니다</string>
+    <string name="portrait_cover_art">4:3 앨범 아트</string>
+    <string name="buttons">버튼</string>
+    <string name="connect_account_first">먼저 계정을 연결하세요</string>
+    <string name="customize_card">카드 맞춤 설정</string>
+    <string name="customize_card_subtitle">상태, 표시 문구 및 버튼 2개 설정</string>
+    <string name="discord_button_variables">{song_name}, {artist_name}, {album_name}은 현재 곡의 정보로 교체됩니다.</string>
+    <string name="discord_buttons_footer">{song_name}, {artist_name}, {album_name}은 현재 곡의 정보로 교체됩니다. 첫 번째 버튼은 YouTube Music에서 곡을 열고, 두 번째 버튼은 이 프로젝트를 엽니다.</string>
+    <string name="first_button">첫 번째 버튼</string>
+    <string name="lastfm_waiting_for_approval">Last.fm 페이지에서 Avyra를 허용한 뒤 여기로 돌아오세요. 나머지는 자동으로 완료됩니다.</string>
+    <string name="lastfm_continue_in_browser">Last.fm에서 계속</string>
+    <string name="lastfm_open_again">Last.fm 다시 열기</string>
+    <string name="lastfm_sign_in_expired">로그인이 만료되었습니다. Last.fm에서 계속을 눌러 다시 시도하세요.</string>
+    <string name="resonance">Resonance</string>
+    <string name="resonance_login">Resonance</string>
+    <string name="resonance_login_description">스크로블을 켜려면 Resonance 서버, 사용자 이름, API 키를 입력하세요. 미리 입력된 값은 없습니다 — 먼저 서버에서 API 키를 만든 뒤 각 항목을 입력하세요.</string>
+    <string name="resonance_server">서버</string>
+    <string name="resonance_server_hint">https://resonance.env.pm</string>
+    <string name="resonance_api_key">API 키</string>
+    <string name="resonance_enter_details">서버와 API 키 입력</string>
+    <string name="resonance_invalid">해당 서버, 사용자 이름 또는 API 키가 거부되었습니다. 각 항목을 확인하고 다시 시도하세요.</string>
+    <string name="resonance_https_required">https:// 주소를 사용하세요. Android는 암호화되지 않은 http:// 연결을 차단합니다.</string>
+    <string name="resonance_threshold">스크로블 기준</string>
+    <string name="resonance_threshold_subtitle">트랙의 이만큼이 재생되면 스크로블</string>
+    <string name="second_button">두 번째 버튼</string>
+    <string name="show_what_playing">지금 듣는 곡 표시</string>
+    <string name="karaoke_setting">노래방</string>
+    <string name="karaoke_setting_subtitle">가사 화면의 마이크로 보컬, 드럼, 베이스, 악기 볼륨을 조절합니다</string>
+    <string name="karaoke_setting_unsupported">이 휴대전화는 노래방을 실행하기에 충분히 빠르지 않습니다</string>
+    <string name="karaoke_enable_title">노래방을 켤까요?</string>
+    <string name="karaoke_enable_warning">노래방이 켜져 있는 동안 Automix가 멈춥니다. 노래방은 재생 중인 곡을 휴대전화에서 직접 분리하므로 기기가 뜨거워질 수 있으며, 중급형이나 보급형 휴대전화에서는 작동하지 않을 수 있습니다.</string>
+    <string name="karaoke_enable">켜기</string>
+    <string name="listen_together_custom_server_saved">맞춤 서버 저장함</string>
+    <string name="listen_together_create_subtitle">친구들과 공유할 수 있는 코드를 받습니다</string>
+    <string name="listen_together_create_footer">6자리 코드를 받습니다. 코드가 있는 사람은 누구나 참여할 수 있고, 자신을 포함해 최대 %1$d개 기기를 연결할 수 있습니다.</string>
+    <string name="listen_together_profile">내 파티 프로필</string>
+    <string name="listen_together_activity_played">재생 시작함</string>
+    <string name="listen_together_activity_paused">재생 일시정지함</string>
+    <string name="listen_together_activity_seeked">음악 내에서 탐색함</string>
+    <string name="listen_together_activity_skipped">다음으로 건너뜀</string>
+    <string name="listen_together_activity_went_back">이전으로 돌아옴</string>
+    <string name="listen_together_activity_added">대기열에 추가함</string>
+    <string name="listen_together_activity_removed_track">대기열의 곡 삭제함</string>
+    <string name="listen_together_activity_cleared">대기열 지움</string>
+    <string name="listen_together_activity_reordered">대기열 순서 변경함</string>
+    <string name="listen_together_activity_removed_member">감상자 제거함</string>
+    <string name="listen_together_activity_changed_size">파티 크기 변경함</string>
+    <string name="listen_together_activity_updated">파티 업데이트함</string>
+    <string name="listen_together_invite">초대</string>
+    <string name="auto_party_leave_confirm">나가려면 다시 탭하세요</string>
+    <string name="auto_local_permission_title">휴대전화의 음악에 대한 액세스를 허용하세요</string>
+    <string name="auto_local_permission_subtitle">휴대전화에서 Avyra를 열어 허용하세요</string>
+    <string name="auto_party_ended">파티가 끝났습니다</string>
+    <string name="listen_together_switch_failed_stayed_in_party">파티 참여 불가: %1$s. 파티 %2$s에 남습니다.</string>
+    <string name="listen_together_switch_failed">파티 참여 불가: %1$s.</string>
+    <string name="swedish">스웨덴어</string>
+    <string name="shelf_party">파티</string>
+    <string name="bt_codec_upgrade_title">%1$s(으)로 전환</string>
+    <string name="bt_codec_upgrade_detail">헤드폰이 %1$s을(를) 지원하지만 휴대전화는 %2$s을(를) 사용 중입니다. 탭하여 개발자 옵션을 열고 블루투스 오디오 코덱을 %1$s(으)로 설정하세요.</string>
+    <string name="bt_codec_upgrade_detail_enable">헤드폰이 %1$s을(를) 지원하지만 휴대전화는 %2$s을(를) 사용 중입니다. 탭하여 휴대전화 정보를 열고 빌드 번호를 7번 탭해 개발자 옵션을 켠 다음 블루투스 오디오 코덱을 %1$s(으)로 설정하세요.</string>
+    <string name="source_needs_lossless_bt_upgrade">무손실 출력 필요 · 블루투스가 %1$s 사용 중이지만 헤드폰은 %2$s을(를) 지원합니다</string>
+    <string name="onboarding_title">Avyra에서 수많은 곡을 스트리밍하세요</string>
+    <string name="onboarding_name_prompt">어떻게 불러드릴까요?</string>
+    <string name="onboarding_name_hint">내 이름</string>
+    <string name="onboarding_name_footer">함께 듣기 시 친구들이 보게 될 이름입니다. 나중에 설정에서 바꿀 수 있습니다.</string>
+    <string name="onboarding_next">다음</string>
+    <string name="onboarding_connect_title">YouTube 계정 연결</string>
+    <string name="onboarding_connect_body">라이브러리, 재생목록, 믹스를 가져오고, 친구들과 함께 듣기 파티를 시작하세요.</string>
+    <string name="onboarding_sign_in_google">Google로 로그인</string>
+    <string name="onboarding_skip_sign_in">로그인 건너뛰기</string>
+    <string name="onboarding_back">뒤로</string>
+    <string name="wear_os_section">Wear OS용 Avyra</string>
+    <string name="wear_os_page_title">Wear OS</string>
+    <string name="wear_os_your_watches">내 워치</string>
+    <string name="wear_os_value_none">워치 없음</string>
+    <string name="wear_os_value_not_installed">설치되지 않음</string>
+    <string name="wear_os_value_up_to_date">최신 버전</string>
+    <string name="wear_os_looking">워치 찾는 중…</string>
+    <string name="wear_os_no_watch">연결된 워치 없음</string>
+    <string name="wear_os_no_watch_subtitle">먼저 컴패니언 앱에서 이 휴대전화와 Wear OS 워치를 페어링하세요.</string>
+    <string name="wear_os_checking">확인 중…</string>
+    <string name="wear_os_not_installed">Avyra가 이 시계에 없습니다</string>
+    <string name="wear_os_up_to_date">최신 버전 · %1$s</string>
+    <string name="wear_os_update_available">업데이트 가능</string>
+    <string name="wear_os_unknown">설치됨 · 버전 확인 불가</string>
+    <string name="wear_os_sending">워치로 전송 중…</string>
+    <string name="wear_os_sent">전송됨 — 필요한 경우 워치에서 마무리하세요</string>
+    <string name="wear_os_send_failed">업데이트 전송 불가 (%1$s)</string>
+    <string name="wear_os_install">설치</string>
+    <string name="wear_os_update">업데이트</string>
+    <string name="wear_os_install_title">내 워치에 설치</string>
+    <string name="wear_os_step_wifi">워치를 휴대전화와 동일한 Wi-Fi에 연결하세요.</string>
+    <string name="wear_os_step_developer">워치에서 개발자 옵션을 켜세요. Galaxy Watch: 설정 → 워치 정보 → 소프트웨어 정보 → 소프트웨어 버전 5회 연타하기. Pixel Watch: 설정 → 시스템 → 정보 → 빌드 번호 7번 연타하기.</string>
+    <string name="wear_os_step_debugging">개발자 설정에서 ADB 디버깅과 무선 디버깅을 켜세요.</string>
+    <string name="wear_os_step_pair">새 기기 페어링을 누르고, 워치에 표시된 6자리 코드를 입력하세요.</string>
+    <string name="wear_os_searching">Wi-Fi에서 워치 찾는 중…</string>
+    <string name="wear_os_found">워치 찾음</string>
+    <string name="wear_os_pairing">페어링…</string>
+    <string name="wear_os_installing">워치에서 Avyra 설치 중…</string>
+    <string name="wear_os_installed">설치됨. 무선 디버깅을 다시 끄셔도 됩니다.</string>
+    <string name="wear_os_failed">실패 (%1$s). 코드를 확인하고 다시 시도하세요.</string>
+    <string name="wear_os_unsupported">워치에 설치하려면 휴대전화의 Android 버전이 11 이상이어야 합니다.</string>
+    <string name="wear_os_code_hint">페어링 코드</string>
+    <string name="wear_os_done">완료</string>
+    <string name="haptic_feedback">햅틱 피드백</string>
+    <string name="haptic_feedback_subtitle">이 휴대폰과 페어링된 시계에서 컨트롤을 사용할 때와 재생이 일시중지, 재개 또는 트랙이 바뀔 때 진동합니다.</string>
+    <string name="network">네트워크</string>
+    <string name="proxy">프록시</string>
+    <string name="proxy_auth_failed">프록시가 사용자 이름 또는 비밀번호를 거부했습니다.</string>
+    <string name="proxy_credentials_hint">프록시가 요청하는 경우에만 입력하세요. 비밀번호는 이 기기에 암호화되어 저장됩니다.</string>
+    <string name="proxy_enable">프록시 사용</string>
+    <string name="proxy_enable_subtitle">Avyra의 네트워크 요청을 아래 프록시를 통해 전송합니다.</string>
+    <string name="proxy_host">호스트</string>
+    <string name="proxy_host_hint">proxy.example.com 또는 192.0.2.10</string>
+    <string name="proxy_host_required">프록시 호스트를 입력하세요.</string>
+    <string name="proxy_https_note">Android는 프록시 자체에 TLS 연결을 열 수 없습니다. HTTPS 대상에는 HTTP를 사용하세요. CONNECT로 터널링됩니다.</string>
+    <string name="proxy_invalid_host">유효한 호스트 이름 또는 IP 주소를 입력하세요.</string>
+    <string name="proxy_invalid_port">1~65535 사이의 포트를 입력하세요.</string>
+    <string name="proxy_mode">모드</string>
+    <string name="proxy_not_configured">활성화되었지만 엔드포인트가 설정되지 않았습니다</string>
+    <string name="proxy_off">꺼짐 - 직접 연결 사용 중</string>
+    <string name="proxy_on">켜짐</string>
+    <string name="proxy_password">비밀번호 (선택 사항)</string>
+    <string name="proxy_port">포트</string>
+    <string name="proxy_port_hint">8080</string>
+    <string name="proxy_port_required">프록시 포트를 입력하세요.</string>
+    <string name="proxy_protocol">프로토콜</string>
+    <string name="proxy_protocol_http">HTTP</string>
+    <string name="proxy_protocol_https">HTTPS</string>
+    <string name="proxy_protocol_socks5">SOCKS5</string>
+    <string name="proxy_reset">재설정</string>
+    <string name="proxy_save">저장</string>
+    <string name="proxy_subtitle">Avyra를 HTTP, HTTPS 또는 SOCKS5 프록시를 통해 라우팅합니다.</string>
+    <string name="proxy_test">연결 테스트</string>
+    <string name="proxy_test_failed">연결할 수 없습니다: %1$s</string>
+    <string name="proxy_test_ok">연결되었습니다.</string>
+    <string name="proxy_testing">테스트 중...</string>
+    <string name="proxy_unavailable">프록시에 연결할 수 없습니다.</string>
+    <string name="proxy_username">사용자 이름 (선택 사항)</string>
+    <string name="source_proxy">프록시</string>
+    <string name="source_proxy_custom">사용자 지정 프록시</string>
+    <string name="source_proxy_custom_detail">이 소스에만 다른 프록시를 사용합니다.</string>
+    <string name="source_proxy_direct">직접 연결</string>
+    <string name="source_proxy_direct_detail">프록시가 활성화되어 있어도 항상 프록시 없이 연결합니다.</string>
+    <string name="source_proxy_edit">프록시 설정</string>
+    <string name="source_proxy_inherit">앱 프록시 사용</string>
+    <string name="source_proxy_inherit_detail">앱 전체 네트워크 설정을 따릅니다.</string>
+    <string name="source_proxy_summary_custom">%1$s - %2$s:%3$s</string>
+    <string name="source_proxy_summary_direct">직접 연결</string>
+    <string name="source_proxy_summary_inherit">앱 프록시 사용 중</string>
+    <string name="source_proxy_test">이 소스의 프록시 테스트</string>
+    <string name="auto_play_on_bluetooth_connection">블루투스 연결 시 자동 재생</string>
+    <string name="auto_play_on_bluetooth_connection_subtitle">블루투스 헤드폰이나 스피커가 연결되면 재생을 다시 시작합니다. 직접 일시정지한 경우는 제외됩니다</string>
+    <string name="disable_artist_video">아티스트 반복 동영상 끄기</string>
+    <string name="disable_artist_video_subtitle">아티스트 페이지와 홈의 추천 항목에서 반복 동영상 대신 정지 사진을 표시합니다</string>
+    <string name="keep_screen_on">화면 켜짐 유지</string>
+    <string name="keep_screen_on_subtitle">재생 화면이 열려 있는 동안 화면을 켜 둡니다. 기기의 화면 자동 꺼짐 설정은 바뀌지 않습니다</string>
+    <string name="analysis_complete">분석 완료</string>
+    <string name="analysis_in_progress">분석 중…</string>
+    <string name="analysis_refining">분석 완료, 정밀 분석 중…</string>
+    <string name="audio_output">오디오 출력</string>
+    <string name="audio_output_playing">여기서 재생</string>
+    <string name="automix_analysis_status">Automix · 이번 곡: %1$s · 다음: %2$s</string>
+    <string name="automix_not_supported_video">뮤직비디오에서는 Automix를 사용할 수 없습니다</string>
+    <string name="automix_stopped_in_party">Automix: 함께 듣기에서 중지됨</string>
+    <string name="automix_stopped_karaoke">Automix: 노래방이 켜져 있는 동안 일시중지됨</string>
+    <string name="automix_waiting_cool">Automix: 휴대전화가 식기를 기다리는 중</string>
+    <string name="autoplay">자동 재생</string>
+    <string name="autoplay_empty_description">비슷한 음악이 계속 재생됩니다</string>
+    <string name="autoplay_off">자동 재생 끔</string>
+    <string name="autoplay_on">자동 재생 켬</string>
+    <string name="autoplay_queue_description">다음에 재생할 비슷한 음악</string>
+    <string name="bit_depth">%1$d비트</string>
+    <string name="watch_output">워치</string>
+    <string name="watch_output_subtitle">워치의 스피커 또는 헤드폰에서 재생</string>
+    <string name="channel_count">%1$d 채널</string>
+    <string name="choose_lyrics_provider">가사 제공자 선택</string>
+    <string name="close_lyrics">가사 닫기</string>
+    <string name="data_saver">데이터 절약</string>
+    <string name="decrease_lyrics_offset">가사 오프셋 줄이기</string>
+    <string name="downgraded_from">%1$s에서 ↓</string>
+    <string name="hi_res_lossless">고해상도 무손실</string>
+    <string name="high_quality">고음질</string>
+    <string name="high_quality_upgrading">고음질, 업그레이드 중</string>
+    <string name="increase_lyrics_offset">가사 오프셋 늘리기</string>
+    <string name="instrumental">반주</string>
+    <string name="listen_together_jam">%1$s의 잼</string>
+    <string name="listen_together_jam_unnamed">함께 듣기</string>
+    <string name="listen_together_manage">관리</string>
+    <string name="listen_together_open">함께 듣기</string>
+    <string name="listen_together_open_count">함께 듣기 · %1$d</string>
+    <string name="mixing">믹싱 중</string>
+    <string name="lyrics_already_in_language">이 가사는 이미 %1$s로 되어 있습니다</string>
+    <string name="lyrics_already_romanized">이 가사는 이미 로마자로 표기되어 있습니다</string>
+    <string name="lyrics_by">가사: %1$s</string>
+    <string-array name="lyrics_intro_lines">
+        <item>비트가 깔리는 중</item>
+        <item>노래가 시작되는 중</item>
+        <item>준비 중</item>
+        <item>분위기 잡는 중</item>
+        <item>베이스 먼저, 가사는 나중에</item>
+        <item>잠시만 기다려 주세요</item>
+        <item>빌드업을 느껴보세요</item>
+        <item>지금은 그루브만 타 보세요</item>
+        <item>곧 하이라이트가 시작돼요</item>
+        <item>한숨 돌려요</item>
+        <item>곧 보컬이 시작돼요</item>
+        <item>첫 음이 들려요</item>
+    </string-array>
+    <string-array name="lyrics_loading_lines">
+        <item>가사를 가져오는 중</item>
+        <item>가사를 찾는 중</item>
+        <item>구절을 가져오는 중</item>
+        <item>가사를 불러오는 중</item>
+        <item>가사집을 확인하는 중</item>
+        <item>가사집을 검색하는 중</item>
+        <item>가사를 정렬하는 중</item>
+        <item>가사를 불러오는 중</item>
+        <item>저장된 가사를 확인하는 중</item>
+        <item>올바른 가사를 찾는 중</item>
+        <item>가사를 정리하는 중</item>
+        <item>가사를 거의 다 찾았어요</item>
+    </string-array>
+    <string name="lyrics_not_available">가사를 사용할 수 없음</string>
+    <string name="lyrics_offset_description">양수로 설정하면 가사가 더 늦게 표시됩니다</string>
+    <string name="lyrics_offset_reset">재설정</string>
+    <string name="lyrics_provider_current">현재 제공자</string>
+    <string name="lyrics_provider_fetching">가사를 가져오는 중…</string>
+    <string name="lyrics_provider_found">가사 찾음 · 눌러서 적용</string>
+    <string name="lyrics_provider_not_fetched">눌러서 가져오기</string>
+    <string name="lyrics_provider_not_found">가사를 찾을 수 없음</string>
+    <string name="lyrics_romanization_unavailable">이 가사는 로마자 표기를 사용할 수 없습니다</string>
+    <string name="lyrics_romanized">로마자 발음</string>
+    <string name="lyrics_saved_with_download">다운로드한 곡과 함께 가사가 저장되었습니다</string>
+    <string name="lyrics_translated_to">%1$s 번역 완료</string>
+    <string name="lyrics_translation_unavailable">지금은 번역을 사용할 수 없습니다</string>
+    <string name="medium_quality">중간 음질</string>
+    <string name="next_from">다음 곡의 출처: %1$s</string>
+    <string name="next_in_queue">대기열의 다음 곡</string>
+    <string name="no_lyrics_for_track">이 곡의 가사가 없습니다</string>
+    <string name="no_lyrics_found">가사를 찾을 수 없음</string>
+    <string name="open_lyrics">가사</string>
+    <string name="played_by">%1$s 님이 재생함</string>
+    <string name="playing_from">%1$s에서 재생 중</string>
+    <string name="playing_radio">%1$s 라디오 재생 중</string>
+    <string name="remove_from_queue">대기열에서 삭제</string>
+    <string name="repeat_all">모두 반복</string>
+    <string name="repeat_off">반복 끔</string>
+    <string name="repeat_one">한 곡 반복</string>
+    <string name="romanize_lyrics">가사 로마자 표기</string>
+    <string name="romanizing_lyrics">가사 로마자 표기 중…</string>
+    <string name="show_original_lyrics">원본 가사 보기</string>
+    <string name="translate_lyrics">가사 번역</string>
+    <string name="karaoke_start">따라 부르기: 보컬 줄이기</string>
+    <string name="karaoke_stop">따라 부르기 중지</string>
+    <string name="karaoke_preparing">보컬 준비 중</string>
+    <string name="karaoke_not_on_output">이 출력에서는 노래방 기능이 오디오를 바꿀 수 없습니다</string>
+    <string name="karaoke_failed">노래방 기능이 이 곡을 읽지 못했습니다</string>
+    <string name="karaoke_stem_vocals">보컬</string>
+    <string name="karaoke_stem_drums">드럼</string>
+    <string name="karaoke_stem_bass">베이스</string>
+    <string name="karaoke_stem_other">악기</string>
+    <string name="karaoke_device_too_slow">노래방 기능은 고성능 휴대전화가 필요합니다. 이 기기는 원활하게 실행할 만큼 빠르지 않습니다.</string>
+    <string name="translating_lyrics_to">%1$s 번역 중…</string>
+    <string name="up_next">다음 곡</string>
+    <string name="upgrading_quality">음질 향상 중</string>
+    <string name="waiting">대기 중</string>
+    <string name="wired_headphones">유선 헤드폰</string>
+    <string name="usb_audio">USB 오디오</string>
+    <string name="hdmi_output">HDMI</string>
+    <string name="personal_phone">%1$s의 휴대전화</string>
+    <string name="this_phone">이 휴대전화</string>
+    <string name="home_chip_empty">지금은 여기에 아무것도 없어요.</string>
+    <string name="connect_track_not_portable">이 곡은 %1$s에서 재생할 수 없습니다</string>
+    <string name="connect_now_playing_here">%1$s에서 여기로 재생 중</string>
+    <string name="connect_pair_title">%1$s와(과) 페어링할까요?</string>
+    <string name="connect_pair_body">%1$s에도 같은 코드가 표시되는지 확인하세요. 네트워크에서 페어링된 기기는 재생을 제어하고 애드온을 복사할 수 있습니다.</string>
+    <string name="connect_pair_accept">페어링</string>
+    <string name="connect_pair_decline">나중에</string>
+    <string name="connect_playing_on">%1$s에서 재생 중</string>
+    <string name="connect_to_pc">PC에 연결</string>
+    <string name="connect_subtitle">Wi-Fi, 핫스팟 또는 USB로 데스크톱용 Avyra에서 재생</string>
+    <string name="connect_off">끔</string>
+    <string name="connect_connected_to">%1$s에 연결됨</string>
+    <string name="connect_paired_count">%1$d대 페어링됨</string>
+    <string name="connect_visible">PC에 표시</string>
+    <string name="connect_visible_subtitle">이 네트워크의 PC에 있는 Avyra가 이 휴대폰을 찾을 수 있게 합니다. 페어링한 PC만 제어할 수 있습니다.</string>
+    <string name="connect_this_phone">이름</string>
+    <string name="connect_your_pcs">내 PC</string>
+    <string name="connect_no_pcs">아직 페어링된 PC가 없습니다</string>
+    <string name="connect_how_to_pair">PC에서 Avyra → 기기 → 휴대폰 페어링을 열고 여기서 코드를 수락하세요.</string>
+    <string name="connect_peer_connected">연결됨</string>
+    <string name="connect_peer_playing">%1$s 재생 중</string>
+    <string name="connect_peer_away">이 네트워크에 없음</string>
+    <string name="connect_forget">삭제</string>
+    <string name="connect_addons_on">%1$s의 애드온</string>
+    <string name="connect_addon_add">추가</string>
+    <string name="connect_addon_added_short">추가됨</string>
+    <string name="connect_addon_added">%1$s 추가됨</string>
+    <string name="connect_addon_already">%1$s은(는) 이미 있습니다</string>
+    <string name="connect_addon_failed">%1$s을(를) 추가할 수 없습니다</string>
+    <string name="connect_footer">같은 Wi-Fi 또는 이더넷 네트워크, 이 휴대폰의 핫스팟, USB 테더링에서 작동합니다. 페어링된 PC는 재시작하거나 IP 주소가 바뀌어도 자동으로 다시 연결됩니다.</string>
+    <string name="connect_output_subtitle">데스크톱용 Avyra · 같은 네트워크</string>
+    <string name="connect_output_playing_there">그곳에서 %1$s 재생 중</string>
+    <string name="queue_shuffle">셔플</string>
+    <string name="queue_repeat">반복</string>
+    <string name="queue_automix">AutoMix</string>
+    <string name="queue_automix_on">AutoMix 켜짐</string>
+    <string name="queue_automix_off">AutoMix 꺼짐</string>
+    <string name="queue_continue_playing">계속 재생</string>
+    <string name="queue_from_source">%1$s에서</string>
+    <string name="queue_from_queue">대기열에서</string>
+    <string name="queue_from_autoplay">자동 재생에서</string>
+    <string name="queue_from_autoplay_repeat_all">자동 재생에서 (대기열 반복 중, 자동 재생 일시 중지됨)</string>
+    <string name="queue_from_autoplay_repeat_one">자동 재생에서 (곡 반복 중, 건너뛰면 비슷한 음악 재생)</string>
+    <string name="queue_is_empty">대기열이 비어 있습니다</string>
+    <string name="paxsenix_api_key">PaxSenix API 키</string>
+    <string name="paxsenix_api_key_configured">PaxSenix API 키 — 설정됨</string>
+    <string name="paxsenix_api_key_missing">PaxSenix API key — 선택, 설정되지 않음</string>
 </resources>

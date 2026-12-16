@@ -17,6 +17,8 @@ files:
   - build/tray*.png
   - package.json
 asar: true
+asarUnpack:
+  - out/*.node
 npmRebuild: false
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
 # Avyra updates itself from GitHub releases (src/updater.ts), so no electron-updater

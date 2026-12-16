@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.ContentObserver
 import android.media.AudioAttributes
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -64,6 +65,24 @@ enum class Haptic {
      * one under it, like a thud. For a story's big reveal, not for controls.
      */
     Slam,
+
+    /**
+     * The track changed from outside the app's own controls: a headset button,
+     * the notification or the watch. Softer than [SkipNext], which is the
+     * listener pressing a button on the screen they are holding.
+     */
+    TrackChange,
+}
+
+/**
+ * The app-level haptic switch, kept in step with Avyra's own setting.
+ *
+ * The system touch-feedback switch is checked separately by the Android
+ * implementation. Both have to be on for anything to buzz: the app switch is
+ * the one a listener can find without leaving the player.
+ */
+object HapticsSettings {
+    @Volatile var enabled: Boolean = true
 }
 
 /**
@@ -76,9 +95,41 @@ class Haptics internal constructor(context: Context) {
     private val app = context.applicationContext
 
     fun play(haptic: Haptic) {
-        HapticDevice.of(app)?.play(haptic)
+        if (!HapticsSettings.enabled) return
+        if (HapticDevice.of(app)?.play(haptic) == true) PlaybackHapticGate.mark()
+    }
+
+    /**
+     * Plays a haptic for a playback state change, unless a button press just
+     * gave one for the same action. The player reports a pause a few
+     * milliseconds after the control that caused it already buzzed, and two
+     * buzzes read as a fault rather than emphasis.
+     */
+    fun playPlayback(haptic: Haptic) {
+        if (!HapticsSettings.enabled) return
+        if (PlaybackHapticGate.recent()) return
+        if (HapticDevice.of(app)?.play(haptic) == true) PlaybackHapticGate.mark()
     }
 }
+
+/** When the last haptic was played, so playback events can skip a duplicate. */
+private object PlaybackHapticGate {
+    private const val WINDOW_MS = 600L
+
+    @Volatile private var lastAt = 0L
+
+    fun mark() {
+        lastAt = SystemClock.uptimeMillis()
+    }
+
+    fun recent(): Boolean = SystemClock.uptimeMillis() - lastAt < WINDOW_MS
+}
+
+/**
+ * A handle for code outside a composition, such as the playback service.
+ * Cheap to hold; the motor is resolved once per process.
+ */
+fun hapticsFor(context: Context): Haptics = Haptics(context)
 
 /** `val haptics = rememberHaptics()`, then `haptics.play(Haptic.Select)`. */
 @Composable
@@ -154,6 +205,12 @@ private fun rhythmOf(haptic: Haptic): List<Beat> = when (haptic) {
         Beat(Beat.Kind.Tick, 0.45f, 12),
         Beat(Beat.Kind.Click, 0.6f, 12),
     )
+    // Softer than SkipNext and with a wider gap: the queue changing by itself
+    // is information, not a control the listener just pressed.
+    Haptic.TrackChange -> listOf(
+        Beat(Beat.Kind.LowTick, 0.45f, 0),
+        Beat(Beat.Kind.Click, 0.6f, 45),
+    )
 }
 
 // ── The motor ─────────────────────────────────────────────────────────────────
@@ -184,11 +241,11 @@ private class HapticDevice private constructor(
 ) {
     private val compiled = HashMap<Haptic, VibrationEffect>()
 
-    fun play(haptic: Haptic) {
+    fun play(haptic: Haptic): Boolean {
         // The system-wide touch-feedback switch is the user's answer to this
         // whole feature, and going through Vibrator rather than the View means
         // nothing else is checking it for us.
-        if (!systemHapticsEnabled()) return
+        if (!systemHapticsEnabled()) return false
 
         val effect = synchronized(compiled) {
             compiled.getOrPut(haptic) { compile(rhythmOf(haptic)) }
@@ -199,6 +256,7 @@ private class HapticDevice private constructor(
             @Suppress("DEPRECATION")
             vibrator.vibrate(effect, LEGACY_ATTRIBUTES)
         }
+        return true
     }
 
     private fun compile(beats: List<Beat>): VibrationEffect = when {

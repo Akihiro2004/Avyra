@@ -19,6 +19,7 @@ import okhttp3.OkHttpClient
 import com.avyra.music.auth.AuthStore
 import com.avyra.music.data.LegacyDataMigration
 import com.avyra.music.data.DebugLog
+import com.avyra.music.data.Http
 import com.avyra.music.data.YouTubeThumbnailFallback
 import com.avyra.music.data.lyrics.LyricsTranslation
 import androidx.appcompat.app.AppCompatDelegate
@@ -73,7 +74,12 @@ class AvyraApplication : Application(), SingletonImageLoader.Factory, Configurat
         // underneath — settings, the Canvas decoder, outputs, the party.
         AndroidStreamHooks.installEarly()
         PlayerPlatform.install(AndroidPlayerHost(this))
+        com.avyra.music.ui.screens.SpeedDialSetting.enabled = AppSettings.homeSpeedDial
         com.avyra.music.ui.AppUi.install(com.avyra.music.ui.AndroidAppUiHost)
+        // Avyra Connect: the desktop app on the same network finds this
+        // phone while the process is up. Keys are read lazily off disk here;
+        // the server itself starts on IO.
+        com.avyra.music.connect.LanConnect.init(this)
         // The shared data layer (lyrics, the YouTube Music client) logs to
         // logcat on debug builds only, as the app's own DebugLog always has.
         if (BuildConfig.DEBUG) {
@@ -157,6 +163,7 @@ class AvyraApplication : Application(), SingletonImageLoader.Factory, Configurat
         ScrobbleRetry.install(this)
         // After AppSettings: fetches Automix's models as soon as Automix is on,
         // rather than waiting for the first song it would mix.
+        com.avyra.music.playback.karaoke.KaraokeDevice.install(this)
         com.avyra.music.playback.smart.AutomixModels.install(this)
         // Restores the addon token, so the first search after a process restart
         // doesn't have to attest the device again.
@@ -265,7 +272,12 @@ class AvyraApplication : Application(), SingletonImageLoader.Factory, Configurat
      * identifying agent. Anything else falls through to Coil's own fetchers.
      */
     private val coilHttpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        // Artwork follows the same proxy route as the music it illustrates.
+        // The transport client, since WebDAV covers carry their credential
+        // per request (WebDavCoilAuth); and a dispatcher of its own, as
+        // before, so a screen of artwork never queues audio requests.
+        Http.transportClient.newBuilder()
+            .dispatcher(okhttp3.Dispatcher())
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()

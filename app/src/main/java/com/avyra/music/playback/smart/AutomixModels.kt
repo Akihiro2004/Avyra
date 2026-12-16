@@ -3,6 +3,7 @@ package com.avyra.music.playback.smart
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.avyra.music.data.Http
 import com.avyra.music.data.settings.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import okhttp3.Request
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -19,7 +21,8 @@ import java.security.MessageDigest
 
 /**
  * Automix's two ONNX models, unpacked once from the APK's assets into
- * `filesDir`, where ONNX Runtime opens them by path.
+ * `filesDir`, where ONNX Runtime opens them by path, and Karaoke's stem
+ * separator, fetched there once (see [KARAOKE_URL]).
  *
  * Avyra: bundled, so Automix works offline and needs no release to host the
  * weights. Upstream BitChord leaves them out of the APK and downloads them from
@@ -50,10 +53,34 @@ object AutomixModels {
         9_054_206,
         "a2be987b55a29bc149d3a6ae99b08175d81f85ee292a8ea21f96c3a473bc94cb",
     )
-    private val ALL = listOf(BEAT, VOCALS)
+    /**
+     * SCNet, as exported by demixr/scnet-executorch v0.1.2 (`scnet_cpu.onnx`), constant-folded
+     * and with its LSTM weights in int8: half its time was the LSTMs, and in int8 a segment
+     * runs ~30% faster on a phone with stems within ~25 dB of the float model's.
+     */
+    val STEMS = Model(
+        "stems_scnet_q8.onnx",
+        26_844_182,
+        "2b7ea1b451dc18a4c51d25ffbd4e4b3d4570bd9a1798425ba421f05b29abede5",
+    )
+    private val AUTOMIX = listOf(BEAT, VOCALS)
+    private val KARAOKE = listOf(STEMS)
+    private val EVERY = AUTOMIX + KARAOKE
 
-    /** Both models together, for the settings line that says what is being fetched. */
-    val totalBytes: Long = ALL.sumOf { it.bytes }
+    /** The models this phone has a use for: Karaoke's only once it is on in Settings, and only where it may run. */
+    private fun wanted(): List<Model> =
+        if (com.avyra.music.data.settings.AppSettings.karaokeFeature.value &&
+            com.avyra.music.playback.karaoke.KaraokeDevice.mayRun
+        ) EVERY else AUTOMIX
+
+    /** The wanted models together, for the settings line that says what is being fetched. */
+    val totalBytes: Long get() = wanted().sumOf { it.bytes }
+
+    /** What a Download in settings would fetch now. */
+    val missingBytes: Long get() = wanted().filterNot(::isPresent).sumOf { it.bytes }
+
+    /** What the models on disk take up. */
+    val presentBytes: Long get() = EVERY.filter(::isPresent).sumOf { it.bytes }
 
     sealed interface State {
         data object Ready : State
@@ -87,12 +114,12 @@ object AutomixModels {
             filesDir = context.applicationContext.filesDir
             assets = context.applicationContext.assets
         }
-        if (ALL.all(::isPresent)) _state.value = State.Ready
+        if (wanted().all(::isPresent)) _state.value = State.Ready
         scope.launch {
             AppSettings.smartFadeEnabled.collect { on ->
                 // Switching Automix on is the user asking for it now, so a
                 // recent failure does not hold this attempt back.
-                if (on) request(force = true)
+                if (on) request(AUTOMIX, force = true)
             }
         }
     }
@@ -107,32 +134,82 @@ object AutomixModels {
     fun path(model: Model): String {
         val file = fileFor(model) ?: throw FileNotFoundException("AutomixModels.install was never called")
         if (isPresent(model)) return file.absolutePath
-        request(force = false)
+        request(if (model in KARAOKE) KARAOKE else AUTOMIX, force = false)
         throw FileNotFoundException("${model.fileName} has not been downloaded yet")
     }
 
     /** Settings' Download / Retry: fetch whatever is missing now, whether or not Automix is on. */
-    fun download() = request(force = true)
+    fun download() = request(wanted(), force = true)
+
+    /** Karaoke switched on: its model now, whatever a recent failure says. */
+    fun downloadKaraoke() = request(KARAOKE, force = true)
 
     /**
-     * Settings' Delete: removes both models (and any half-finished download)
+     * Karaoke's model only, once this phone has turned out too slow for it: the space
+     * goes back and nothing fetches it again. Left alone while a download is running.
+     */
+    fun deleteKaraoke() {
+        synchronized(lock) {
+            if (job?.isActive == true) return
+            deleteFiles(KARAOKE)
+            settle()
+        }
+    }
+
+    /**
+     * Settings' Delete: removes every model (and any half-finished download)
      * to free the space. Refused while a download is running. The caller turns
-     * Automix off first, or the next analysis pass would fetch them straight back.
+     * Automix and Karaoke off first, or they would fetch theirs straight back.
      */
     fun delete(): Boolean {
         synchronized(lock) {
             if (job?.isActive == true) return false
-            for (model in ALL) {
-                fileFor(model)?.let { file ->
-                    file.delete()
-                    File(file.parentFile, "${model.fileName}.part").delete()
-                }
-            }
+            deleteFiles(EVERY)
             failedAt = 0L
             _state.value = State.Missing
         }
-        Log.i(TAG, "Automix models deleted")
+        Log.i(TAG, "Automix and Karaoke models deleted")
         return true
+    }
+
+    private fun deleteFiles(models: List<Model>) {
+        for (model in models) {
+            fileFor(model)?.let { file ->
+                file.delete()
+                File(file.parentFile, "${model.fileName}.part").delete()
+            }
+        }
+    }
+
+    /** The state for what is on disk now, with nothing fetching. */
+    private fun settle() {
+        _state.value = if (wanted().all(::isPresent)) State.Ready else State.Missing
+    }
+
+    /**
+     * Avyra: Karaoke's stem separator is the one model not in the APK. It is
+     * 27 MB, only of use once Karaoke is on and only on a phone fast enough to
+     * run it, so it is fetched from the upstream BitChord release that
+     * publishes it rather than added to every install. Pinned to that release,
+     * and the bytes are checked against [STEMS]' size and SHA-256 before they
+     * are kept, so nothing else can be swapped in.
+     */
+    private const val KARAOKE_URL =
+        "https://github.com/kushagrasinghx/BitChord/releases/download/v1.10.1/model_"
+
+    /** Where [model]'s bytes come from: the APK's assets, or [KARAOKE_URL] for Karaoke's. */
+    private fun open(model: Model): java.io.InputStream {
+        if (model in KARAOKE) {
+            val response = Http.client.newCall(Request.Builder().url(KARAOKE_URL + model.fileName).build()).execute()
+            val body = response.body
+            if (!response.isSuccessful || body == null) {
+                response.close()
+                throw IOException("${model.fileName}: HTTP ${response.code}")
+            }
+            return body.byteStream()
+        }
+        val bundled = assets ?: throw IOException("AutomixModels.install was never called")
+        return bundled.open(model.fileName)
     }
 
     private fun fileFor(model: Model): File? = filesDir?.let { File(it, model.fileName) }
@@ -146,20 +223,20 @@ object AutomixModels {
      */
     private fun isPresent(model: Model): Boolean = fileFor(model)?.length() == model.bytes
 
-    private fun request(force: Boolean) {
+    private fun request(models: List<Model>, force: Boolean) {
         synchronized(lock) {
             if (filesDir == null || job?.isActive == true) return
-            if (ALL.all(::isPresent)) {
-                _state.value = State.Ready
+            if (models.all(::isPresent)) {
+                settle()
                 return
             }
             if (!force && failedAt != 0L && SystemClock.elapsedRealtime() - failedAt < RETRY_AFTER_MS) return
-            job = scope.launch { fetchMissing() }
+            job = scope.launch { fetchMissing(models) }
         }
     }
 
-    private fun fetchMissing() {
-        val missing = ALL.filterNot(::isPresent)
+    private fun fetchMissing(models: List<Model>) {
+        val missing = models.filterNot(::isPresent)
         val total = missing.sumOf { it.bytes }.toFloat()
         var done = 0L
         _state.value = State.Downloading(0f)
@@ -171,10 +248,10 @@ object AutomixModels {
                 done += model.bytes
             }
             synchronized(lock) { failedAt = 0L }
-            _state.value = State.Ready
-            Log.i(TAG, "Automix models ready")
+            settle()
+            Log.i(TAG, "Models ready: ${missing.joinToString { it.fileName }}")
         } catch (e: Exception) {
-            Log.w(TAG, "Automix model download failed", e)
+            Log.w(TAG, "Model download failed", e)
             synchronized(lock) { failedAt = SystemClock.elapsedRealtime() }
             _state.value = State.Failed
         }
@@ -183,12 +260,11 @@ object AutomixModels {
     private fun fetch(model: Model, progress: (Long) -> Unit) {
         val target = fileFor(model) ?: return
         val part = File(target.parentFile, "${model.fileName}.part")
-        val bundled = assets ?: throw IOException("AutomixModels.install was never called")
-        Log.i(TAG, "Unpacking ${model.fileName}")
+        Log.i(TAG, "Fetching ${model.fileName}")
         run {
             val digest = MessageDigest.getInstance("SHA-256")
             var read = 0L
-            bundled.open(model.fileName).use { input ->
+            open(model).use { input ->
                 part.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     var lastReport = 0L

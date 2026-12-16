@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Shape
@@ -68,6 +69,7 @@ import com.avyra.music.data.canvas.CanvasSource
 import com.avyra.music.data.model.LikeStatus
 import com.avyra.music.data.settings.PlayerShortcut
 import com.avyra.music.data.model.Song
+import com.avyra.music.data.model.usesDeviceLikes
 
 /**
  * The widest the two columns are allowed to get between them, centred in
@@ -248,7 +250,8 @@ internal fun LandscapePlayerLayout(
 
             // The sheet closes from a downward drag anywhere nothing else
             // claims, as it does in portrait; this is only the promise.
-            Box(
+            val hideHandle by PlayerSettings.hidePlayerHandle.collectAsStateWithLifecycle()
+            if (!hideHandle) Box(
                 Modifier
                     .align(Alignment.TopCenter)
                     .offset(y = 8.dp)
@@ -517,7 +520,7 @@ internal fun LandscapeCredits(
             PlayerShortcutGlyphs(
                 shortcuts = playerShortcuts,
                 song = song,
-                canLike = signedIn || song.localUri != null,
+                canLike = signedIn || song.usesDeviceLikes(signedIn),
                 likeStatus = likeStatus,
                 onToggleLike = onToggleLike,
                 actions = shortcutActions,
@@ -528,6 +531,7 @@ internal fun LandscapeCredits(
                 contentDescription = stringResource(R.string.more),
                 onClick = onOpenMenu,
                 modifier = Modifier.menuAnchor(),
+                showDisc = false,
             )
         }
     }
@@ -593,9 +597,12 @@ internal fun LandscapeLyricsPane(
                 .padding(top = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Fixed slots either side whether or not the toggles are drawn, so
-            // the status line stays centred as lyrics arrive.
-            Box(Modifier.size(34.dp)) { if (hasLyrics) romanizationToggle() }
+            // Slots either side, two buttons wide whether or not the toggles are
+            // drawn, so the status line stays centred as lyrics arrive. Karaoke, on
+            // the right, is there with lyrics or without: it splits the audio itself.
+            Box(Modifier.height(34.dp).widthIn(min = LYRICS_TOGGLE_SLOT), contentAlignment = Alignment.CenterStart) {
+                if (hasLyrics) romanizationToggle()
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -607,8 +614,13 @@ internal fun LandscapeLyricsPane(
                     onStatusClick = onStatusClick,
                 )
             }
-            Box(Modifier.size(34.dp)) { if (hasLyrics) translationToggle() }
+            Box(Modifier.height(34.dp).widthIn(min = LYRICS_TOGGLE_SLOT), contentAlignment = Alignment.CenterEnd) {
+                translationToggle()
+            }
         }
         }
     }
 }
+
+/** Two 34dp lyrics toggles and the gap between them: romanization and translation on the left. */
+private val LYRICS_TOGGLE_SLOT = 76.dp

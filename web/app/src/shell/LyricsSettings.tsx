@@ -5,7 +5,7 @@ import { config } from '@/config';
 import { LiquidSwitch } from '@/components/LiquidSwitch';
 import { getBridge } from '@/extension/bridge';
 import { LYRIC_EXTENSION_ORIGINS as EXTENSION_ORIGINS } from '@/lyrics/http';
-import { useLyricsSettings } from '@/lyrics/settings';
+import { paxSenixKey, setPaxSenixKey, useLyricsSettings } from '@/lyrics/settings';
 import { sourceById } from '@/lyrics/sources';
 import { useUi } from '@/state/ui';
 
@@ -23,6 +23,7 @@ const moveButton =
 export function LyricsSettings({ onClose }: { onClose: () => void }) {
   const { order, disabled, setEnabled, move, reset } = useLyricsSettings();
   const [granted, setGranted] = useState<string[] | null>(null);
+  const [paxKey, setPaxKey] = useState(paxSenixKey);
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -175,6 +176,24 @@ export function LyricsSettings({ onClose }: { onClose: () => void }) {
               );
             })}
           </ol>
+
+          <h3 className={section}>PaxSenix API key</h3>
+          <p className={note}>For PaxSenix: Musixmatch. Optional; kept on this computer only.</p>
+          <div className={`${group} px-4 py-2.5`}>
+            <input
+              type="password"
+              className="w-full bg-transparent type-body outline-none placeholder:text-tertiary"
+              placeholder="Not configured"
+              aria-label="PaxSenix API key"
+              autoComplete="off"
+              spellCheck={false}
+              value={paxKey}
+              onChange={(e) => {
+                setPaxKey(e.target.value);
+                setPaxSenixKey(e.target.value);
+              }}
+            />
+          </div>
 
           {/* The desktop app reaches every provider itself. */}
           {!config.desktop && (

@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Download,
   Gauge,
+  Laptop,
   Globe,
   HardDrive,
   MoreHorizontal,
@@ -29,6 +30,7 @@ import { useParty } from '@/party/useParty';
 import { Select } from '@/components/Select';
 import { matchProfile, useSound } from '@/playback/sound';
 import { useAppUpdate } from '@/state/appUpdate';
+import { useConnect } from '@/connect/session';
 import { settingsUi } from './settingsStyles';
 
 export function Glyph({ Icon, color, ink }: { Icon: ComponentType<{ size?: number }>; color: string; ink?: string }) {
@@ -88,6 +90,18 @@ function SoundLinkRow() {
     <LinkRow to="/settings/sound" icon={<SlidersHorizontal size={20} />} title="Sound" value={enabled ? (profile ?? 'Custom') : 'Off'} />
   );
 }
+/** Settings -> Connect to Phone, under Listen Together as on the phone. */
+function ConnectLinkRow() {
+  const snapshot = useConnect((s) => s.snapshot);
+  const connected = snapshot?.devices.filter((d) => d.connected) ?? [];
+  const value = !snapshot?.enabled
+    ? 'Off'
+    : connected.length
+      ? `Connected to ${connected.map((d) => d.name).join(', ')}`
+      : 'Play on your phone over Wi-Fi, hotspot or USB';
+  return <LinkRow to="/settings/connect" icon={<Laptop size={20} />} title="Connect to Phone" value={value} />;
+}
+
 
 /** Main settings page, mirroring the Android SettingsSheet layout. */
 export default function SettingsPage() {
@@ -96,6 +110,7 @@ export default function SettingsPage() {
   const q = query.trim().toLowerCase();
   const match = (title: string) => !q || title.toLowerCase().includes(q);
   const accountMatch = match('Accounts') || match('Account & Integrations');
+  const listenTogetherMatch = match('Listen Together');
   const addonsMatch = config.desktop && (match('Addons') || match('Sources'));
   const generalMatch = [
     'Downloads',
@@ -113,7 +128,12 @@ export default function SettingsPage() {
     'Desktop',
     'Updates',
     'Version',
+    ...(config.desktop ? ['Bit-Perfect', 'Bit Perfect', 'DAC', 'WASAPI'] : []),
   ].some((title) => match(title));
+  const playbackMatch =
+    match('Playback') || (config.desktop && (match('Bit-Perfect') || match('Bit Perfect') || match('DAC') || match('WASAPI')));
+  const connectMatch = config.desktop && match('Connect to Phone');
+  const anyMatch = accountMatch || listenTogetherMatch || connectMatch || generalMatch;
 
   const [wifiQuality, setWifiQuality] = useState('Auto');
 
@@ -148,16 +168,17 @@ export default function SettingsPage() {
         </div>
 
         {/* Accounts */}
-        {(accountMatch || match('Listen Together')) && (
+        {(accountMatch || listenTogetherMatch || connectMatch) && (
           <>
             <h2 className={settingsUi.sectionHeaderFirst}>Accounts</h2>
             <Card>
               {accountMatch && (
                 <LinkRow to="/settings/account" icon={<User size={20} />} title="Account & Integrations" value="YouTube Music, Spotify, Discord and more" />
               )}
-              {match('Listen Together') && (
+              {listenTogetherMatch && (
                 <LinkRow to="/settings/listen-together" icon={<Users size={20} />} title="Listen Together" value={party.code ? `In party ${party.code}` : 'Listen in sync with friends'} />
               )}
+              {connectMatch && <ConnectLinkRow />}
             </Card>
           </>
         )}
@@ -194,7 +215,7 @@ export default function SettingsPage() {
             {match('Downloads') && (
               <LinkRow to="/settings/downloads" icon={<Download size={20} />} title="Downloads" value="Offline playback" />
             )}
-            {match('Playback') && (
+            {playbackMatch && (
               <LinkRow to="/settings/playback" icon={<PlayCircle size={20} />} title="Playback" value="Autoplay, crossfade, Automix" />
             )}
             {(match('Sound') || match('Equaliser')) && <SoundLinkRow />}
@@ -228,6 +249,11 @@ export default function SettingsPage() {
             {config.desktop && (match('Updates') || match('Version')) && <UpdatesLinkRow />}
           </Card>
         )}
+
+        {q && !anyMatch && (
+          <p className="py-10 text-center type-body text-secondary">No settings match “{query.trim()}”</p>
+        )}
+
       </div>
     </div>
   );

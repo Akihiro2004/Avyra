@@ -35,6 +35,7 @@ import { UpNext } from './UpNext';
 import { MixWindowHighlight, NerdStats } from './NerdStats';
 import { QualityBadge } from './QualityBadge';
 import { useScrubber } from './useScrubber';
+import { VersionLoadingSheen, useVersionSwitching } from './VersionSheen';
 import { VideoQuality } from './VideoQuality';
 import { VOLUME_LEAVE_GRACE_MS, VolumeControl } from './VolumeControl';
 
@@ -111,6 +112,7 @@ function useWindowFullScreen(open: boolean): { maximized: boolean; fullscreen: b
 /** The seek line under the track's names: thicker on hover, with the times beneath its ends. */
 function Scrubber({ paused = false }: { paused?: boolean }) {
   const { bar, elapsed, remaining, mixLabel, dragging, handlers } = useScrubber(paused);
+  const { sheenVisible } = useVersionSwitching();
   return (
     <div className="group/scrub" data-dragging={dragging || undefined}>
       {/* A taller hit area than the line it carries. */}
@@ -121,9 +123,16 @@ function Scrubber({ paused = false }: { paused?: boolean }) {
         >
           <MixWindowHighlight />
           <div
-            ref={bar}
-            className="relative size-full origin-left [transform:scaleX(0)] bg-secondary transition-[background-color] duration-120 ease-in group-hover/hit:bg-primary group-data-dragging/scrub:bg-primary"
-          />
+            className={`size-full transition-opacity duration-[450ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${
+              sheenVisible ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            <div
+              ref={bar}
+              className="relative size-full origin-left [transform:scaleX(0)] bg-secondary transition-[background-color] duration-120 ease-in group-hover/hit:bg-primary group-data-dragging/scrub:bg-primary"
+            />
+          </div>
+          <VersionLoadingSheen visible={sheenVisible} />
         </div>
       </div>
       <div className="relative mt-0.5 flex justify-between type-[500_11px/14px] tabular-nums text-tertiary">
@@ -132,7 +141,19 @@ function Scrubber({ paused = false }: { paused?: boolean }) {
         <span className="pointer-events-none absolute inset-x-0 flex justify-center">
           <QualityBadge />
         </span>
-        <span ref={mixLabel} className="pointer-events-none absolute inset-x-0 text-center text-secondary opacity-0" aria-hidden="true">
+        <span
+          ref={mixLabel}
+          role="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            if (!usePlayer.getState().mixing) return;
+            e.stopPropagation();
+            useUi.getState().setAutomixOverviewOpen(true);
+          }}
+          className="pointer-events-none absolute inset-x-0 text-center text-secondary opacity-0 data-active:pointer-events-auto data-active:cursor-pointer"
+          data-active={usePlayer((s) => s.mixing) || undefined}
+          aria-hidden="true"
+        >
           Mixing
         </span>
         <span ref={remaining} />
@@ -151,7 +172,9 @@ const skip = `${transportButton} size-12 text-primary`;
 function Transport() {
   const hasTrack = usePlayer((s) => s.nowPlaying !== null);
   const playing = usePlayer((s) => s.status === 'playing');
-  const loading = usePlayer((s) => s.status === 'loading' || s.status === 'buffering');
+  const statusLoading = usePlayer((s) => s.status === 'loading' || s.status === 'buffering');
+  const { switching } = useVersionSwitching();
+  const loading = statusLoading || switching;
   const hasNext = usePlayer((s) => s.index + 1 < s.queue.length || s.repeat !== 'off' || (s.autoplay && s.index >= 0));
   const shuffle = usePlayer((s) => s.shuffle);
   const repeat = usePlayer((s) => s.repeat);
@@ -211,6 +234,7 @@ function Transport() {
 const chromeButton =
   'grid size-8 place-items-center rounded-full text-secondary transition-[background-color,color] duration-100 ease-in hover:bg-quinary hover:text-primary';
 const chrome = `absolute z-1 ${chromeButton}`;
+const mac = desktop?.platform === 'darwin';
 const artworkLayer = 'absolute inset-0 size-full rounded-[inherit] object-cover opacity-0 transition-opacity duration-300 ease-in';
 
 /** How long the pointer can rest before a playing music video hides its controls. */
@@ -294,11 +318,13 @@ function LyricsPrewarmer() {
 }
 
 function DeferredMotionArtwork({
+  videoId,
   title,
   artist,
   album,
   playing,
 }: {
+  videoId: string | undefined;
   title: string | undefined;
   artist: string | undefined;
   album: string | undefined;
@@ -762,8 +788,13 @@ export function FullScreenPlayer() {
     ? 'grid size-8 flex-none place-items-center rounded-full bg-white/12 text-primary ring-1 ring-white/20 [backdrop-filter:blur(18px)_saturate(1.5)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] hover:bg-white/20'
     : 'grid size-8 flex-none place-items-center rounded-full bg-quinary text-primary hover:bg-quaternary';
   const corner = `absolute z-3 ${chromeStyle} transition-[background-color,color,opacity,right] duration-300 ease-panel${hidden}`;
+  // macOS has its own: the green button enters and leaves full screen, so the Mac app doesn't repeat it.
   const showWindowFullScreen =
-    !(windowMaximized && !windowFullScreen) && (Boolean(desktop?.window) || document.fullscreenEnabled);
+    !mac && !(windowMaximized && !windowFullScreen) && (Boolean(desktop?.window) || document.fullscreenEnabled);
+  // On a Mac the close sits in the title bar, on the traffic lights' row (their centre is 25px down,
+  // trafficLightPosition in web/desktop/src/main.ts). In macOS full screen the lights are hidden,
+  // so it takes the corner as on Windows.
+  const closePosition = mac && !windowFullScreen ? 'top-[11px] left-[82px] size-7!' : 'top-4 left-5';
 
   const isClosing = fullScreenPhase === 'closing';
 
@@ -803,7 +834,8 @@ export function FullScreenPlayer() {
         </div>
       )}
 
-      <button
+      {/* The phone's pull-down handle; a Mac window closes the player from its title bar instead. */}
+      {!mac && <button
         type="button"
         data-fs-grabber
         className={`group/grabber absolute top-0 left-1/2 z-2 flex h-9 w-28 -translate-x-1/2 touch-none cursor-grab items-start justify-center pt-2.5 transition-opacity duration-300 focus-visible:outline-none active:cursor-grabbing${hidden}`}
@@ -817,9 +849,9 @@ export function FullScreenPlayer() {
         }}
       >
         <span className="h-1 w-9 rounded-pill bg-white/30 transition-[width,background-color] duration-150 group-hover/grabber:w-11 group-hover/grabber:bg-white/55 group-focus-visible/grabber:bg-white/65" />
-      </button>
+      </button>}
 
-      <button ref={close} data-fs-corner className={`${corner} top-4 ${desktop?.platform === 'darwin' ? 'left-[88px]' : 'left-5'}`} aria-label="Close" onClick={() => setFullScreen(false)}>
+      <button ref={close} data-fs-corner className={`${corner} ${closePosition}`} aria-label="Close" title="Close" onClick={() => setFullScreen(false)}>
         <ChevronDown size={22} />
       </button>
       {/* The music video's quality, just inside the full-screen button. */}
@@ -921,6 +953,7 @@ export function FullScreenPlayer() {
                 )}
                 {blurReady && !isClosing && !video && (
                   <DeferredMotionArtwork
+                    videoId={nowPlaying.videoId}
                     title={nowPlaying.title}
                     artist={nowPlaying.artist}
                     album={track?.album?.name}

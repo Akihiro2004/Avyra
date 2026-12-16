@@ -110,6 +110,8 @@ describe('AutoPlay supplier', () => {
     connected,
     joinedAtMs: 0,
     lastSeenMs: 0,
+    permissions: ALL_PERMISSIONS,
+    customPermissions: false,
   });
 
   it('is the host while connected, else the lowest connected member', () => {

@@ -1,6 +1,7 @@
 package com.avyra.music.data.jiosaavn
 
 import android.util.Base64
+import com.avyra.music.data.Http
 import com.avyra.music.data.TrackLog
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -130,6 +131,9 @@ object JioSaavnService {
     // Note: Avyra uses OkHttp engine for ktor
     private val client by lazy {
         HttpClient(OkHttp) {
+            // Share the app's client (and therefore its proxy selector) rather
+            // than opening a second, unproxied connection pool.
+            engine { preconfigured = Http.transportClient }
             install(ContentNegotiation) { json(json) }
             install(HttpTimeout) {
                 requestTimeoutMillis = 6_000

@@ -39,6 +39,20 @@ import { playbackFlush, playbackGet, playbackSaveNow, playbackSet } from './play
 import { collectionsGet, collectionsSet } from './collectionsStore';
 import { browserWindows, closeBrowserWindow, openBrowserWindow, openExternally, opensInApp } from './windows';
 import { checkForUpdates, installNow, startUpdater, updateState } from './updater';
+import {
+  disposeExclusiveSync,
+  getExclusiveCapabilities,
+  getExclusivePlaybackState,
+  isExclusiveSupported,
+  listExclusiveDevices,
+  onExclusiveState,
+  pauseExclusivePlayback,
+  resumeExclusivePlayback,
+  seekExclusivePlayback,
+  startExclusivePlayback,
+  stopExclusivePlayback,
+} from './exclusiveAudio';
+import { serveConnect } from './connect/ipc';
 
 
 /**
@@ -84,6 +98,14 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 // decodes that an otherwise quiet music player can leave uncollected for
 // minutes. Measured: 273 MB → 123 MB in the page's process.
 app.commandLine.appendSwitch('js-flags', '--expose-gc');
+
+// macOS: no passkeys in the sign-in windows. Touch ID and iCloud Keychain
+// passkeys for google.com need what only a browser gets from Apple (the
+// web-browser public-key-credential entitlement, or Google listing this app
+// as an associated domain), so Google's "Use your passkey" step waited for a
+// sheet that never opened. Without the API, Google skips that step and asks
+// for the password or a phone prompt. Windows Hello passkeys work, so only Macs.
+if (process.platform === 'darwin') app.commandLine.appendSwitch('disable-blink-features', 'WebAuth');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 // Avyra: Windows names and badges the taskbar button, notifications and media
@@ -467,6 +489,8 @@ app.whenReady().then(async () => {
   installHeaderRules();
   serveBridge();
   await serveDesktopSettings();
+  // Avyra Connect: phones running Avyra on this network (connect/manager.ts).
+  serveConnect(() => mainWindow, fromPage);
 
   // The app's own folder in the user's Music directory, and its JSON config.
   ipcMain.handle('avyra-app:get-root', (event) => (fromPage(event) ? ensureAppFolders() : null));
@@ -527,6 +551,9 @@ app.whenReady().then(async () => {
     thumbar?.update(state);
     updateTrayPlayback(state);
   });
+  ipcMain.on('avyra-playback:tray', (event, state: unknown) => {
+    if (fromPage(event)) updateTrayPlayback(state);
+  });
 
   // Mini player: the same window, shrunk to a small player that can float above other apps.
   ipcMain.handle('avyra-window:set-mini', (event, options: unknown) => (fromPage(event) ? setMini(options) : null));
@@ -555,6 +582,46 @@ app.whenReady().then(async () => {
   ipcMain.on('window:close', (event) => {
     if (fromPage(event)) mainWindow?.close();
   });
+  ipcMain.on('avyra-desktop:open-external', (event, url: unknown) => {
+    if (fromPage(event) && typeof url === 'string') openExternally(url);
+  });
+
+  // Native Bit-Perfect audio engine: WASAPI Exclusive, Windows only.
+  if (process.platform === 'win32') {
+    onExclusiveState((state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('avyra-exclusive:state', state);
+      }
+    });
+    ipcMain.handle('avyra-exclusive:supported', (event) => (fromPage(event) ? isExclusiveSupported() : false));
+    ipcMain.handle('avyra-exclusive:capabilities', (event) => (fromPage(event) ? getExclusiveCapabilities() : null));
+    ipcMain.handle('avyra-exclusive:devices', (event) => (fromPage(event) ? listExclusiveDevices() : []));
+    ipcMain.handle('avyra-exclusive:state', (event) => (fromPage(event) ? getExclusivePlaybackState() : null));
+    ipcMain.handle('avyra-exclusive:start', (event, options: unknown) => {
+      if (!fromPage(event) || !options || typeof options !== 'object') return null;
+      const opts = options as Record<string, unknown>;
+      const desktopCfg = settingsNow();
+      return startExclusivePlayback({
+        path: typeof opts.path === 'string' ? opts.path : undefined,
+        url: typeof opts.url === 'string' ? opts.url : undefined,
+        bytes: ArrayBuffer.isView(opts.bytes) ? (opts.bytes as Uint8Array) : undefined,
+        deviceId: 'deviceId' in opts ? (opts.deviceId as string | null) : desktopCfg.bitPerfectDeviceId,
+        autoExternalOnly: true,
+        startSec: typeof opts.startSec === 'number' ? opts.startSec : 0,
+        paused: typeof opts.paused === 'boolean' ? opts.paused : false,
+      });
+    });
+    ipcMain.handle('avyra-exclusive:pause', (event) => {
+      if (fromPage(event)) pauseExclusivePlayback();
+    });
+    ipcMain.handle('avyra-exclusive:resume', (event) => {
+      if (fromPage(event)) resumeExclusivePlayback();
+    });
+    ipcMain.handle('avyra-exclusive:seek', (event, sec: unknown) => {
+      if (fromPage(event) && typeof sec === 'number') seekExclusivePlayback(sec);
+    });
+    ipcMain.handle('avyra-exclusive:stop', (event) => (fromPage(event) ? stopExclusivePlayback() : undefined));
+  }
 
   if (isMac) Menu.setApplicationMenu(Menu.buildFromTemplate(macMenuTemplate()));
   createMainWindow();
@@ -575,7 +642,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   // Each on its own: one failing write must not stop the others, or the quit.
-  for (const flush of [() => thumbar?.dispose(), playbackFlush, () => extensionStorage().flush(), flushDesktopSettings, configFlush, flushLocalAudio]) {
+  for (const flush of [disposeExclusiveSync, () => thumbar?.dispose(), playbackFlush, () => extensionStorage().flush(), flushDesktopSettings, configFlush, flushLocalAudio]) {
     try {
       flush();
     } catch (error) {

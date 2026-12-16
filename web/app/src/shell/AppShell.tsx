@@ -1,10 +1,11 @@
 ﻿import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { resumeSession } from '@/party/listenTogether';
 import { startPartySync } from '@/party/partySync';
+import { startConnect } from '@/connect/session';
 import { useDiscordPresence } from '@/playback/discordPresence';
 import { startHistoryReporting } from '@/playback/historyReporting';
 import { startLivePresence } from '@/playback/livePresence';
-import { Outlet } from 'react-router';
+import { Outlet, useNavigate } from 'react-router';
 import { PrefetchLink } from '@/components/PrefetchLink';
 import { config } from '@/config';
 import { useExtension } from '@/extension/useExtension';
@@ -27,6 +28,7 @@ import { ContextMenuHost } from './ContextMenuHost';
 import { useMiniPlayer } from '@/state/miniPlayer';
 import { useLyricsEditor } from '@/state/lyricsEditor';
 import { AudioPipelineDialog } from './AudioPipelineDialog';
+import { AutomixOverviewDialog } from './AutomixOverviewDialog';
 import { SongInfoDialog } from './SongInfoDialog';
 import { CollectionDialogs } from './CollectionDialogs';
 import { Toaster } from '@/components/Toaster';
@@ -64,6 +66,7 @@ function LyricsEditorHost() {
 }
 
 export function AppShell() {
+  const navigate = useNavigate();
   useKeyboardShortcuts();
   useDiscordPresence();
   // Listen Together: pick a party back up after a reload, and keep the player in step with it.
@@ -77,8 +80,10 @@ export function AppShell() {
   useEffect(() => startLivePresence(), []);
   // Desktop app: mirror settings into the user's Music folder config file.
   useEffect(() => startConfigSync(), []);
+  // Desktop app: Avyra Connect, phones running Avyra on this network.
+  useEffect(() => startConnect(), []);
   // Desktop app: persist & restore last played track + timestamp (local or YouTube account).
-  useDesktopPlaybackSync();
+  useDesktopPlaybackSync(navigate);
   const extension = useExtension();
   const bannerDismissed = useUi((s) => s.installBannerDismissed);
   const dismissBanner = useUi((s) => s.dismissInstallBanner);
@@ -200,6 +205,7 @@ export function AppShell() {
 <FullScreenHost />
       <LyricsEditorHost />
       <AudioPipelineDialog />
+      <AutomixOverviewDialog />
       <SongInfoDialog />
       <CollectionDialogs />
       <Toaster />

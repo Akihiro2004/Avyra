@@ -1,0 +1,22 @@
+# Android Auto's start-up path. Profiles recorded from the phone UI (#2053) can't reach it:
+# only a trusted controller such as Android Auto may bind the library session, so the generator
+# can't record it. Without these rules the car path is only precompiled while a blanket
+# wildcard profile is in place.
+HSPLcom/avyra/music/playback/PlaybackService$MediaLibraryCallback;->**(**)**
+HSPLcom/avyra/music/playback/PlaybackService$MediaLibraryCallback$*;->**(**)**
+HSPLcom/avyra/music/playback/CarArtwork;->**(**)**
+HSPLcom/avyra/music/playback/CarArtworkProvider;->**(**)**
+HSPLcom/avyra/music/playback/ShortLivedCache;->**(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*forCar*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*withInlineCovers*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*createFolderItem*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*createGridPlaylistItem*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*createInfoItem*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*loadFailedItem*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*autoBrowseItems*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*browsePage*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*fetchBrowsePage*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*browseItemToGridItem*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*buildContentStyleBundle*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*playableStyleFor*(**)**
+HSPLcom/avyra/music/playback/PlaybackService;->*paginate*(**)**

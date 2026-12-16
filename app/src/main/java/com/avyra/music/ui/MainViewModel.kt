@@ -53,6 +53,7 @@ import com.avyra.music.data.model.Account
 import com.avyra.music.data.model.AccountChannel
 import com.avyra.music.data.model.BrowseType
 import com.avyra.music.data.model.DetailPage
+import com.avyra.music.data.model.HomeChip
 import com.avyra.music.data.model.HomeShelf
 import com.avyra.music.data.model.withoutRepeatsOf
 import com.avyra.music.data.model.LibraryPage
@@ -147,6 +148,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Titles already on screen, so a later page can't repeat a shelf. */
     private val homeSeenTitles = mutableSetOf<String>()
+
+    /**
+     * YouTube Music's chips across the top of Home (Energize, Workout,
+     * Relax…), from the unfiltered feed. Declared ahead of [init] with the
+     * rest of Home's state, which [loadHome] reaches synchronously.
+     */
+    private val _homeChips = MutableStateFlow<List<HomeChip>>(emptyList())
+    val homeChips: StateFlow<List<HomeChip>> = _homeChips.asStateFlow()
+
+    /** The chip Home is narrowed to, or null for the whole feed. */
+    private val _selectedHomeChip = MutableStateFlow<HomeChip?>(null)
+    val selectedHomeChip: StateFlow<HomeChip?> = _selectedHomeChip.asStateFlow()
+
+    /**
+     * The selected chip's own feed. It stands beside [home] rather than
+     * replacing it, so leaving the chip puts the whole feed back as it was,
+     * scrolled-in pages and all, without asking again.
+     */
+    private val _homeChipFeed = MutableStateFlow<UiState<List<HomeShelf>>>(UiState.Loading)
+    val homeChipFeed: StateFlow<UiState<List<HomeShelf>>> = _homeChipFeed.asStateFlow()
+    private var homeChipContinuation: String? = null
+    private val homeChipSeenTitles = mutableSetOf<String>()
+    private val _homeChipLoadingMore = MutableStateFlow(false)
+    val homeChipLoadingMore: StateFlow<Boolean> = _homeChipLoadingMore.asStateFlow()
+    private var homeChipJob: Job? = null
 
     private val _homeLoadingMore = MutableStateFlow(false)
 
@@ -764,6 +790,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val previous = likeStatusOf(videoId)
         if (previous == status) return
         LikeState.set(videoId, status)
+        com.avyra.music.connect.LanConnect.announceLike(videoId, status)
         viewModelScope.launch {
             YtMusicRepository.rate(videoId, status).fold(
                 onSuccess = {
@@ -778,6 +805,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 },
                 onFailure = {
                     LikeState.set(videoId, previous)
+                    com.avyra.music.connect.LanConnect.announceLike(videoId, previous)
                 },
             )
         }
@@ -1270,24 +1298,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val name = title.trim().ifBlank { text(R.string.new_playlist) }
         viewModelScope.launch {
             if (authStore.isSignedIn) {
-                val initialBatch = videoIds.take(50)
+                val batches = playlistImportBatches(videoIds)
                 YtMusicRepository.createPlaylist(
                     title = name,
                     privacy = privacy,
-                    videoIds = initialBatch,
+                    videoIds = batches.firstOrNull().orEmpty(),
                 ).fold(
                     onSuccess = { playlistId ->
-                        if (videoIds.size > 50) {
-                            videoIds.drop(50).chunked(50).forEach { chunk ->
-                                YtMusicRepository.addToPlaylist(playlistId, chunk)
-                            }
+                        batches.drop(1).forEach { chunk ->
+                            YtMusicRepository.addToPlaylist(playlistId, chunk)
                         }
                         setPlaylistOwned("VL$playlistId", true)
                         libraryStale = true
                         val created = UserPlaylist(
                             playlistId = playlistId,
                             title = name,
-                            subtitle = "${videoIds.size} songs",
+                            subtitle = "${batches.sumOf { it.size }} songs",
                             thumbnailUrl = null,
                         )
                         _playlists.value = listOf(created) +
@@ -1367,6 +1393,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * it just can't offer to take it back out yet.
      */
     fun addSuggestedSong(browseId: String, song: Song) {
+        // The app's own playlist: kept on the device, so no account and no
+        // request — just the same two halves as below.
+        if (com.avyra.music.data.spotify.LocalPlaylistStore.getPlaylist(browseId) != null) {
+            com.avyra.music.data.spotify.LocalPlaylistStore.addSong(browseId, song)
+            _detailStack.value = _detailStack.value.map { page ->
+                if (page.browseId != browseId) page
+                else page.copy(suggestedSongs = page.suggestedSongs.filterNot { it.videoId == song.videoId })
+            }
+            appendToOpenPlaylist(browseId, song, null)
+            return
+        }
         if (!requireSignIn()) return
         val playlistId = browseId.removePrefix("VL")
         viewModelScope.launch {
@@ -1782,7 +1819,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _refreshing.value = _refreshing.value + feed
         viewModelScope.launch {
             when (feed) {
-                Feed.HOME -> refreshHome(identity)
+                // A chip's feed refreshes on its own; the whole feed waits
+                // underneath, as it was, until the chip is left.
+                Feed.HOME -> _selectedHomeChip.value?.let { fetchHomeChip(it, identity, keepShown = true) }
+                    ?: refreshHome(identity)
                 Feed.EXPLORE -> fetchExplore()
                 Feed.LIBRARY -> fetchLibrary(identity)
                 Feed.MIXES -> fetchMixes(identity)
@@ -1912,6 +1952,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _home.value = UiState.Loading
         homeContinuation = null
         homeSeenTitles.clear()
+        // A new listener, or a retry: start from the whole feed again.
+        clearHomeChip()
         _homeLoadingMore.value = false
         _homeRecentlyPlayedLoading.value = _signedIn.value
         // The core feed plus one browse per supplement. Recently played is left
@@ -1926,6 +1968,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         .onSuccess { feed ->
                             if (!isCurrentHomeLoad(identity, generation)) return@onSuccess
                             homeContinuation = feed.continuation
+                            if (feed.chips.isNotEmpty()) _homeChips.value = feed.chips
                             publishHomeShelves(feed.shelves)
                         }
                         .onFailure { failure ->
@@ -1992,18 +2035,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             _topPicksLoading.value = _topPicks.value == null
-            val picks = buildTopPicks()?.takeIf { it.isNotEmpty() }
+            val built = buildTopPicks(stored)
             if (identity != listenerKey()) return@launch
             _topPicksLoading.value = false
-            if (picks == null) {
+            if (built == null || built.picks.isEmpty()) {
                 if (_topPicks.value == null) _topPicks.value = emptyList()
                 return@launch
             }
-            _topPicks.value = picks
+            _topPicks.value = built.picks
             topPicksSlotShown = slot
             withContext(Dispatchers.IO) {
                 runCatching {
-                    file.writeText(TopPicks.encode(TopPicks.Stored(identity, slot, picks, AppleArtistPhotos.snapshot())))
+                    file.writeText(
+                        TopPicks.encode(
+                            TopPicks.Stored(
+                                listener = identity,
+                                day = slot,
+                                picks = built.picks,
+                                photos = AppleArtistPhotos.snapshot(),
+                                affinity = built.affinity,
+                                recent = built.recent,
+                            ),
+                        ),
+                    )
                 }
             }
         }
@@ -2027,13 +2081,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun topPicksSlot(now: LocalDateTime = LocalDateTime.now()): String =
         "${now.toLocalDate()}T%02d".format(now.hour)
 
-    private suspend fun buildTopPicks(): List<TopPick>? {
+    private suspend fun buildTopPicks(stored: TopPicks.Stored?): TopPicks.Build? {
         // Home's first page may already hold the account's mixes; give it a
         // moment to land so the builder reads them off it instead of asking.
         val shelves = withTimeoutOrNull(8_000L) { _home.first { it !is UiState.Loading } }
             .let { (it as? UiState.Success)?.data.orEmpty() }
         return try {
-            TopPicks.build(shelves, localTaste())
+            TopPicks.build(
+                homeShelves = shelves,
+                local = localTaste(),
+                // What the last row learned and showed: taste reinforced, and
+                // familiar names rotating behind fresher ones.
+                affinity = stored?.affinity.orEmpty(),
+                recent = stored?.recent.orEmpty(),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2050,6 +2111,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             artists = month.artists.take(10).map { ArtistRef(name = it.title, browseId = it.browseId) },
             songs = month.songs.take(5).map { it.song },
             genres = month.genres.take(3).map { it.title },
+            artistPlays = month.artists.mapNotNull { entry ->
+                entry.browseId?.let { it to entry.plays }
+            }.toMap(),
         )
     }
 
@@ -2091,6 +2155,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         YtMusicRepository.home().onSuccess { feed ->
             if (identity != listenerKey()) return@onSuccess
             homeContinuation = feed.continuation
+            if (feed.chips.isNotEmpty()) _homeChips.value = feed.chips
             homeSeenTitles.clear()
             val shelves = feed.shelves.withoutRepeatsOf(emptyList())
                 .filter { homeSeenTitles.add(it.title.lowercase(Locale.ROOT)) }
@@ -2125,6 +2190,85 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (identity == listenerKey()) _homeLoadingMore.value = false
+        }
+    }
+
+    /**
+     * Narrows Home to [chip], or back to the whole feed for null. Picking the
+     * chip already shown asks for its feed again, which is also its retry.
+     */
+    fun selectHomeChip(chip: HomeChip?) {
+        if (chip == null) {
+            clearHomeChip()
+            return
+        }
+        _selectedHomeChip.value = chip
+        homeChipJob?.cancel()
+        val identity = listenerKey()
+        homeChipJob = viewModelScope.launch { fetchHomeChip(chip, identity, keepShown = false) }
+    }
+
+    private fun clearHomeChip() {
+        homeChipJob?.cancel()
+        homeChipJob = null
+        _selectedHomeChip.value = null
+        _homeChipFeed.value = UiState.Loading
+        homeChipContinuation = null
+        homeChipSeenTitles.clear()
+        _homeChipLoadingMore.value = false
+    }
+
+    /**
+     * Fetches [chip]'s first page. [keepShown] leaves the current page up
+     * while it loads (a pull to refresh) and keeps it if the request fails.
+     */
+    private suspend fun fetchHomeChip(chip: HomeChip, identity: String?, keepShown: Boolean) {
+        if (!keepShown) {
+            _homeChipFeed.value = UiState.Loading
+            homeChipContinuation = null
+            _homeChipLoadingMore.value = false
+        }
+        val result = YtMusicRepository.home(chip.params)
+        if (identity != listenerKey() || _selectedHomeChip.value != chip) return
+        result
+            .onSuccess { feed ->
+                homeChipSeenTitles.clear()
+                val shelves = feed.shelves.withoutRepeatsOf(emptyList())
+                    .filter { homeChipSeenTitles.add(it.title.lowercase(Locale.ROOT)) }
+                homeChipContinuation = feed.continuation.takeIf { shelves.isNotEmpty() }
+                _homeChipFeed.value = if (shelves.isNotEmpty() || !keepShown) {
+                    UiState.Success(shelves)
+                } else {
+                    _homeChipFeed.value
+                }
+            }
+            .onFailure { failure ->
+                if (!keepShown || _homeChipFeed.value !is UiState.Success) {
+                    _homeChipFeed.value = UiState.Error(failure.friendly())
+                }
+            }
+    }
+
+    /** [loadMoreHome] for the selected chip's feed. */
+    fun loadMoreHomeChip() {
+        val chip = _selectedHomeChip.value ?: return
+        val token = homeChipContinuation ?: return
+        if (_homeChipLoadingMore.value) return
+        val identity = listenerKey()
+        _homeChipLoadingMore.value = true
+        homeChipJob = viewModelScope.launch {
+            try {
+                YtMusicRepository.moreHome(token).onSuccess { feed ->
+                    if (identity != listenerKey() || _selectedHomeChip.value != chip) return@onSuccess
+                    val existing = (_homeChipFeed.value as? UiState.Success)?.data.orEmpty()
+                    val added = feed.shelves.withoutRepeatsOf(existing)
+                        .filter { homeChipSeenTitles.add(it.title.lowercase(Locale.ROOT)) }
+                    homeChipContinuation = feed.continuation.takeIf { added.isNotEmpty() }
+                    if (added.isNotEmpty()) _homeChipFeed.value = UiState.Success(existing + added)
+                }
+            } finally {
+                if (_selectedHomeChip.value == chip) _homeChipLoadingMore.value = false
+            }
         }
     }
 
@@ -2974,6 +3118,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var more: String? = null
             /** Tracks YouTube offers to round the playlist out — see [DetailPage.suggestedSongs]. */
             var suggested: List<Song> = emptyList()
+            /** Whether the signed-in account made this playlist, when the page said. */
+            var owned: Boolean? = null
             /** Whether this release is already saved — see [DetailPage.library]. */
             var library: LibraryState? = null
             /** YouTube's own "About" blurb — see [DetailPage.description]. */
@@ -3048,6 +3194,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             // so its own menu never has to go and ask. Recorded
                             // even when the listing came back empty.
                             page.owned?.let { setPlaylistOwned(browseId, it) }
+                            owned = page.owned
                             // Only for the caller that had nothing: a card's own
                             // title is what the user just tapped, and must not
                             // be swapped for the header's wording underneath them.
@@ -3106,6 +3253,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Only once the first page is on screen: [fillIn] appends to it,
             // and has nothing to append to before this.
             more?.let { fillIn(browseId, it, thumbnailUrl ?: artwork) }
+
+            // A playlist the user can add to gets suggestions even where
+            // YouTube offered none. YouTube's own arrive after the last page
+            // of a long playlist (see [fillIn]), so a playlist still filling
+            // in is given the chance to bring them first.
+            val editable = state is UiState.Success && suggested.isEmpty() && (
+                localPlaylist != null ||
+                    (resolved == BrowseType.PLAYLIST && (owned ?: _playlistOwned.value[browseId]) == true)
+                )
+            if (editable) {
+                fillInJobs[browseId]?.join()
+                suggestFor(browseId)
+            }
+        }
+    }
+
+    /**
+     * Fills in [DetailPage.suggestedSongs] for the open page at [browseId]
+     * from YouTube Music's radio for its own tracks — see
+     * [com.avyra.music.data.PlaylistSuggestions]. Leaves a page that has
+     * suggestions already, YouTube's own included, as it is.
+     */
+    private fun suggestFor(browseId: String) {
+        val page = _detailStack.value.lastOrNull { it.browseId == browseId } ?: return
+        if (page.suggestedSongs.isNotEmpty()) return
+        val songs = (page.songs as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            val picks = com.avyra.music.data.PlaylistSuggestions.pick(songs) { videoId ->
+                YtMusicRepository.radio(videoId).getOrNull()
+            }
+            if (picks.isEmpty()) return@launch
+            _detailStack.value = _detailStack.value.map {
+                if (it.browseId == browseId && it.suggestedSongs.isEmpty()) it.copy(suggestedSongs = picks) else it
+            }
         }
     }
 
@@ -4072,3 +4253,16 @@ internal fun lyricsLookupKey(
     order: List<LyricsSource>,
     prioritizeSyllableSync: Boolean,
 ): List<Any> = listOf(videoId, sources, order, prioritizeSyllableSync)
+
+/**
+ * The requests a playlist import is sent in: the first seeds the new playlist,
+ * the rest are added to it.
+ *
+ * Each video once. YouTube refuses an add that holds a video already in the
+ * playlist — the whole request, not the one row — and an import matches two
+ * Spotify tracks to the same video often enough. Sent as they came, every
+ * batch of 50 holding such a pair was dropped without a word, which is how a
+ * 270-track import came out at 100 (#1117).
+ */
+internal fun playlistImportBatches(videoIds: List<String>): List<List<String>> =
+    videoIds.distinct().chunked(50)

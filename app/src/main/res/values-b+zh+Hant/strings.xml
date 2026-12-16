@@ -1491,4 +1491,7 @@
     <string name="listen_together_add_to_queue">加入派對佇列</string>
     <string name="listen_together_not_allowed">主持人未允許此操作</string>
     <string name="listen_together_party_started">派對已開始。分享代碼邀請朋友加入。</string>
+    <string name="paxsenix_api_key">PaxSenix API key</string>
+    <string name="paxsenix_api_key_configured">PaxSenix API key — configured</string>
+    <string name="paxsenix_api_key_missing">PaxSenix API key — optional， not configured</string>
 </resources>

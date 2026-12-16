@@ -4,4 +4,18 @@
     <style name="Theme.Avyra" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
     </style>
+
+    <!--
+      Android Auto's colours for Avyra (manifest: com.google.android.gms.car.application.theme):
+      the car's highlights take Avyra's red. Only accents: Now Playing keeps the colours
+      Android Auto takes from each song's album artwork.
+    -->
+    <style name="Theme.Avyra.Car" parent="">
+        <item name="colorPrimary">@color/avyra_red</item>
+        <item name="colorPrimaryDark">@color/avyra_red</item>
+        <item name="colorAccent">@color/avyra_red_light</item>
+        <item name="android:colorPrimary">@color/avyra_red</item>
+        <item name="android:colorPrimaryDark">@color/avyra_red</item>
+        <item name="android:colorAccent">@color/avyra_red_light</item>
+    </style>
 </resources>

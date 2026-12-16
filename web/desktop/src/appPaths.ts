@@ -6,7 +6,7 @@ import { join } from 'node:path';
 export const DEV = process.argv.includes('--dev');
 
 /** The subfolders created inside it on first run. */
-export const APP_SUBFOLDERS = ['cache', 'config', 'thumbnails', 'downloads', 'lyrics'] as const;
+export const APP_SUBFOLDERS = ['cache', 'config', 'thumbnails', 'songs', 'lyrics'] as const;
 
 /** app.getPath, or null: Windows can fail to give one (a Music folder deleted, or redirected to a missing drive). */
 export function systemPath(name: Parameters<typeof app.getPath>[0]): string | null {

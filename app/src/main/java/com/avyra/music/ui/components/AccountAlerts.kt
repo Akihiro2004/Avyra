@@ -92,30 +92,53 @@ fun ListenBrainzTokenAlert(
     }
 }
 
+/**
+ * Resonance credentials: the server address, username and per-account API key,
+ * on a page of its own like the other sign-ins.
+ *
+ * All three are typed in by the listener — there is no default server and no
+ * bundled key, so a fresh install scrobbles nowhere until each one is filled
+ * in. [error] carries back what the verification attempt said, because a
+ * mistyped server, username or key is indistinguishable from a working triple
+ * until the server is asked.
+ */
 @Composable
-fun LastfmLoginAlert(
+fun ResonanceLoginAlert(
     hazeState: HazeState,
+    serverInput: String,
+    onServerInputChange: (String) -> Unit,
     usernameInput: String,
     onUsernameInputChange: (String) -> Unit,
-    passwordInput: String,
-    onPasswordInputChange: (String) -> Unit,
+    apiKeyInput: String,
+    onApiKeyInputChange: (String) -> Unit,
     error: String?,
     loading: Boolean,
-    onSignIn: () -> Unit,
+    onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val ready = usernameInput.isNotBlank() && passwordInput.isNotBlank()
+    val ready = serverInput.isNotBlank() && usernameInput.isNotBlank() && apiKeyInput.isNotBlank()
     FormPage(
-        title = stringResource(R.string.lastfm_login),
-        description = stringResource(R.string.lastfm_login_description),
+        title = stringResource(R.string.resonance_login),
+        description = stringResource(R.string.resonance_login_description),
         onBack = onDismiss,
-        primaryLabel = stringResource(R.string.sign_in),
+        primaryLabel = stringResource(R.string.save),
         primaryEnabled = ready,
-        onPrimary = onSignIn,
+        onPrimary = onSave,
         busy = loading,
         status = error?.let { FormStatus(it, good = false) },
     ) {
         SettingsGroup(topSpacing = 24.dp) {
+            FormTextRow(
+                value = serverInput,
+                onValueChange = onServerInputChange,
+                placeholder = stringResource(R.string.resonance_server_hint),
+                label = stringResource(R.string.form_server),
+                enabled = !loading,
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Next,
+                focusRequester = rememberAutoFocus(serverInput.isEmpty()),
+            )
+            FormDivider()
             FormTextRow(
                 value = usernameInput,
                 onValueChange = onUsernameInputChange,
@@ -123,21 +146,112 @@ fun LastfmLoginAlert(
                 label = stringResource(R.string.username),
                 enabled = !loading,
                 imeAction = ImeAction.Next,
-                focusRequester = rememberAutoFocus(usernameInput.isEmpty()),
             )
             FormDivider()
             FormTextRow(
-                value = passwordInput,
-                onValueChange = onPasswordInputChange,
-                placeholder = stringResource(R.string.password),
-                label = stringResource(R.string.password),
+                value = apiKeyInput,
+                onValueChange = onApiKeyInputChange,
+                placeholder = stringResource(R.string.resonance_api_key),
+                label = stringResource(R.string.resonance_api_key),
                 enabled = !loading,
                 isPassword = true,
                 keyboardType = KeyboardType.Password,
-                onDone = { if (ready) onSignIn() },
+                onDone = { if (ready && !loading) onSave() },
             )
         }
     }
+}
+
+/**
+ * Self-contained Resonance sign-in: keeps the credential fields, the
+ * verification round trip and its loading/error state in one small composable
+ * so callers only branch on whether it is open.
+ */
+@Composable
+fun ResonanceLoginDialog(hazeState: HazeState, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var serverInput by remember { mutableStateOf(AppSettings.resonanceServer.value) }
+    var usernameInput by remember { mutableStateOf(AppSettings.resonanceUsername.value) }
+    var apiKeyInput by remember { mutableStateOf(AppSettings.resonanceApiKey.value) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    ResonanceLoginAlert(
+        hazeState = hazeState,
+        serverInput = serverInput,
+        onServerInputChange = { serverInput = it },
+        usernameInput = usernameInput,
+        onUsernameInputChange = { usernameInput = it },
+        apiKeyInput = apiKeyInput,
+        onApiKeyInputChange = { apiKeyInput = it },
+        error = error,
+        loading = loading,
+        onSave = {
+            loading = true
+            error = null
+            scope.launch {
+                try {
+                    val server = serverInput.trim()
+                    val username = usernameInput.trim()
+                    val apiKey = apiKeyInput.trim()
+                    // Plain http is allowed only to the local network (see
+                    // cleartextPermitted). Say so for any other server, rather
+                    // than reporting the credentials as rejected.
+                    if (server.startsWith("http://", ignoreCase = true) &&
+                        !com.avyra.music.data.sources.cleartextPermitted(server)
+                    ) {
+                        error = context.getString(R.string.resonance_https_required)
+                        return@launch
+                    }
+                    val ok = com.avyra.music.data.scrobbling.ResonanceManager.checkCredentials(server, username, apiKey)
+                    if (ok) {
+                        AppSettings.setResonanceServer(server)
+                        AppSettings.setResonanceUsername(username)
+                        AppSettings.setResonanceApiKey(apiKey)
+                        AppSettings.setResonanceEnabled(true)
+                        onClose()
+                    } else {
+                        error = context.getString(R.string.resonance_invalid)
+                    }
+                } catch (e: Exception) {
+                    error = e.message ?: context.getString(R.string.login_failed)
+                } finally {
+                    loading = false
+                }
+            }
+        },
+        onDismiss = { if (!loading) onClose() },
+    )
+}
+
+/**
+ * Last.fm sign-in through Last.fm's own page.
+ *
+ * [onSignIn] opens that page in the browser; while [waiting], the caller is
+ * asking Last.fm whether it has been approved, and this says so. The button
+ * stays live in that state so a page closed by accident can be opened again.
+ * No username or password passes through the app: Last.fm's password sign-in
+ * (auth.getMobileSession) needs Pro on the API key's owner since December 2026.
+ */
+@Composable
+fun LastfmLoginAlert(
+    hazeState: HazeState,
+    waiting: Boolean,
+    error: String?,
+    onSignIn: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    FormPage(
+        title = stringResource(R.string.lastfm_login),
+        description = stringResource(
+            if (waiting) R.string.lastfm_waiting_for_approval else R.string.lastfm_login_description,
+        ),
+        onBack = onDismiss,
+        primaryLabel = stringResource(if (waiting) R.string.lastfm_open_again else R.string.lastfm_continue_in_browser),
+        primaryEnabled = true,
+        onPrimary = onSignIn,
+        status = error?.let { FormStatus(it, good = false) },
+    ) {}
 }
 
 /**

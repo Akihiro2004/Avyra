@@ -32,8 +32,8 @@ class DriveBackupAlerts {
 }
 
 /**
- * Draws whichever of [alerts] is up, in the app's frosted alert like every
- * other confirmation — which is why it lives at the root, where [hazeState]
+ * Draws whichever of [alerts] is up (and Settings' [KaraokeAlert]), in the
+ * app's frosted alert like every other confirmation — which is why it lives at the root, where [hazeState]
  * is, rather than on the pages that raise them.
  *
  * [onRestoreStarted] lets the root step back from the device chooser to the
@@ -45,6 +45,8 @@ fun DriveBackupAlertsHost(
     hazeState: HazeState,
     onRestoreStarted: () -> Unit,
 ) {
+    // Settings' Karaoke question rides along: the root has no room for a host of its own.
+    KaraokeAlertHost(hazeState)
     val context = LocalContext.current
 
     AnimatedOverlay(alerts.disconnect) {

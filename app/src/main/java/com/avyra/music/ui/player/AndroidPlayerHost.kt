@@ -1,5 +1,6 @@
 package com.avyra.music.ui.player
 
+import com.avyra.music.connect.LanConnect
 import android.content.Context
 import android.database.ContentObserver
 import android.media.AudioManager
@@ -76,15 +77,18 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
 
     override val settings: PlayerSettingsSource = object : PlayerSettingsSource {
         override val animatedCanvas get() = AppSettings.animatedCanvas
+        override val disableArtistVideo get() = AppSettings.disableArtistVideo
         override val audioQualityCellular get() = AppSettings.audioQualityCellular
         override val audioQualityWifi get() = AppSettings.audioQualityWifi
         override val canvasOverCellular get() = AppSettings.canvasOverCellular
         override val fullBleedArtwork get() = AppSettings.fullBleedArtwork
+        override val portraitCoverArt get() = AppSettings.portraitCoverArt
         override val showTotalDuration get() = AppSettings.showTotalDuration
         override val hideSongStatus get() = AppSettings.hideSongStatus
         override val hideLyricsPreview get() = AppSettings.hideLyricsPreview
         override val showQueueHistory get() = AppSettings.showQueueHistory
         override val hideVolumeBar get() = AppSettings.hideVolumeBar
+        override val hidePlayerHandle get() = AppSettings.hidePlayerHandle
         override val hideStatusBar get() = AppSettings.hideStatusBarInPlayer
         override val lastPlayerScreen get() = AppSettings.lastPlayerScreen
         override val playerTheme get() = AppSettings.playerTheme
@@ -105,6 +109,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val showListenTogetherButton get() = AppSettings.showListenTogetherButton
         override val smartAnalysis get() = AppSettings.smartAnalysis
         override val automixDetail get() = AppSettings.automixDetail
+        override val automixCooling get() = AppSettings.automixCooling
         override val smartFadeEnabled get() = AppSettings.smartFadeEnabled
         override val autoMixArtwork get() = AppSettings.autoMixArtwork
         override val smartMixInProgress get() = AppSettings.smartMixInProgress
@@ -121,6 +126,18 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override fun setLastPlayerScreen(value: LastPlayerScreen) = AppSettings.setLastPlayerScreen(value)
         override fun setLyricsOffsetMs(value: Int) = AppSettings.setLyricsOffsetMs(value)
         override fun setSongLyricsOffsetMs(value: Int) = AppSettings.setSongLyricsOffsetMs(value)
+        override val karaokeFeature get() = AppSettings.karaokeFeature
+        override val karaokeEnabled get() = AppSettings.karaokeEnabled
+        override val karaokeMix get() = AppSettings.karaokeMix
+        override val karaokeStatus get() = AppSettings.karaokeStatus
+        override val karaokeUnsupported get() = com.avyra.music.playback.karaoke.KaraokeDevice.unsupported
+        override fun setKaraokeEnabled(on: Boolean) {
+            // A phone that can't run it never switches it on; the button says why instead.
+            AppSettings.karaokeEnabled.value = on && AppSettings.karaokeFeature.value &&
+                !com.avyra.music.playback.karaoke.KaraokeDevice.unsupported.value
+        }
+        override fun setKaraokeLevel(stem: com.avyra.music.ui.player.KaraokeStem, value: Float) =
+            AppSettings.setKaraokeLevel(stem, value)
         override fun setMixViewOpen(open: Boolean) {
             AppSettings.mixViewOpen.value = open
         }
@@ -164,9 +181,10 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
     override fun rememberAudioOutputs(): List<AudioOutputDevice> {
         val outputs = rememberAndroidAudioOutputs()
         val cast by CastController.state.collectAsStateWithLifecycle()
+        val pc by LanConnect.speakerPeer.collectAsStateWithLifecycle()
         // While a receiver is the speaker no output of this phone is the one
-        // playing, so none of them is lit; the Cast row is.
-        return if (cast.casting) outputs.map { it.copy(isActive = false) } else outputs
+        // playing, so none of them is lit; the Cast or PC row is.
+        return if (cast.casting || pc != null) outputs.map { it.copy(isActive = false) } else outputs
     }
 
     @Composable
@@ -177,7 +195,24 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         // is let go of, and the music carries on here if it was playing.
         if (CastController.state.value.casting) CastController.disconnect(resumeHere = true)
         AudioRouting.select(id)
+        LanConnect.leavePeer(resumeHere = true)
     }
+
+    override val connectOutputs: StateFlow<List<ConnectOutputUi>> by lazy {
+        combine(LanConnect.peers, LanConnect.speakerPeer) { peers, speaker ->
+            peers.map { peer ->
+                ConnectOutputUi(
+                    id = peer.id,
+                    name = peer.name,
+                    form = peer.form,
+                    active = peer.id == speaker,
+                    playing = peer.state?.takeIf { it.active && it.playing && peer.id != speaker }?.track?.title,
+                )
+            }
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    }
+
+    override fun selectConnectOutput(id: String) = LanConnect.selectPeer(id)
 
     override val outputFormat: StateFlow<OutputFormatUi> by lazy {
         combine(AudioOutputStatus.current, BitPerfectOutput.status) { status, bitPerfect ->
@@ -306,9 +341,11 @@ private class CastAwareVolume(
         CastController.volume,
         CastController.state.map { it.casting },
         DacVolume.level,
-    ) { phone, receiver, casting, dac ->
+        LanConnect.speakerVolume,
+    ) { phone: Float, receiver: Float, casting: Boolean, dac: Float?, pc: Float? ->
         when {
             casting -> receiver
+            pc != null -> pc
             // Direct USB: the music stream no longer reaches the DAC, so its
             // own hardware volume is the only one that means anything.
             dac != null -> dac
@@ -320,6 +357,7 @@ private class CastAwareVolume(
     override fun set(level: Float) {
         when {
             CastController.state.value.casting -> CastController.setVolume(level)
+            LanConnect.speakerPeer.value != null -> LanConnect.setPeerVolume(level)
             DacVolume.level.value != null -> DacVolume.set(level)
             else -> system.set(level)
         }

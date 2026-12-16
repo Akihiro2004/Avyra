@@ -8,6 +8,7 @@ import android.net.Network
 import com.avyra.music.AvyraApplication
 import com.avyra.music.BuildConfig
 import com.avyra.music.auth.EncryptedPrefs
+import com.avyra.music.data.Http
 import com.avyra.music.data.DebugLog as Log
 import com.avyra.music.data.settings.AppSettings
 import io.ktor.client.HttpClient
@@ -243,17 +244,15 @@ object ListenTogether {
 
     private val http = HttpClient(OkHttp) {
         engine {
-            config {
-                // Not the shared [Http.client]: that one is tuned for streaming
-                // media, and its read timeout would take down a socket that is
-                // merely quiet. A party can sit paused for ten minutes and the
-                // connection is not in trouble — the server's own heartbeat and
-                // the ping below are what say whether it is.
-                readTimeout(0, TimeUnit.MILLISECONDS)
-                connectTimeout(15, TimeUnit.SECONDS)
-                pingInterval(20, TimeUnit.SECONDS)
-                retryOnConnectionFailure(true)
-            }
+            // Derived from the shared client so a party follows the same proxy
+            // route as the rest of the app, with the quiet-socket timeouts a
+            // streaming-tuned client would otherwise impose.
+            preconfigured = Http.transportClient.newBuilder()
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .pingInterval(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
         }
         install(ContentNegotiation) { json(json) }
         // Installed with no defaults so it changes nothing on its own — the
@@ -423,6 +422,12 @@ object ListenTogether {
     @Volatile
     private var activePartyServerBase: String? = null
     fun activePartyServerBase(): String? = activePartyServerBase
+
+    /** The invite URL for a code, pointing at whichever server holds the party. */
+    fun inviteLink(code: String): String {
+        val host = activePartyServerBase()
+        return if (host == null || host == defaultServer) JamInviteLink.url(code, null) else JamInviteLink.url(code, host)
+    }
 
     /** Whether idle operations are currently falling back to the default server. */
     val isUsingDefaultFallback: Boolean

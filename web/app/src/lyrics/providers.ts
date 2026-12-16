@@ -2,6 +2,7 @@ import { INSTRUMENTAL_NOTICE, line, lineAlignments, withInstrumentalGaps, wordsF
 import { decodeEntities, parseEnhancedLrc, parseLrc, parseProvider, parseTtml, plainLines, type Parsed } from './parse';
 import { findLyricsBrowseId, timedYoutubeLyrics } from './youtube';
 import { lyricsGet, urlWith } from './http';
+import { paxSenixKey } from './settings';
 
 /**
  * Every provider, ported from shared/…/data/lyrics/<Name>.kt. Each takes the
@@ -28,8 +29,8 @@ const fromTtml = (ttml: string | null): Parsed | null => {
   const lines = parseTtml(ttml);
   return lines.length ? { lines, ttml } : null;
 };
-const fromLines = (lines: LyricLine[] | null | undefined): Parsed | null =>
-  lines?.some((l) => l.text.trim()) ? { lines, ttml: null } : null;
+const fromLines = (lines: LyricLine[] | null | undefined, lrc?: string | null): Parsed | null =>
+  lines?.some((l) => l.text.trim()) ? { lines, ttml: null, ...(lrc ? { lrc } : {}) } : null;
 const seconds = (ms: number) => (ms > 0 ? Math.floor(ms / 1000) : null);
 
 type Obj = Record<string, unknown>;
@@ -148,6 +149,53 @@ async function betterLyricsAt(endpoint: string, q: LyricsQuery): Promise<Parsed 
 export const betterLyrics = (q: LyricsQuery) => betterLyricsAt('https://lyrics-api.boidu.dev/getLyrics', q);
 export const betterLyricsPortato = (q: LyricsQuery) => betterLyricsAt('https://lyrics-api.boidu.dev/qq/getLyrics', q);
 
+// ---- PaxSenix (PaxSenix.kt) -------------------------------------------------------------------
+
+interface ItunesSong {
+  trackId?: number;
+  trackName?: string;
+  artistName?: string;
+  trackTimeMillis?: number;
+}
+
+/** PaxSenix.kt's candidate score: title, then artist, then length; under 10 is no match. */
+function itunesScore(song: ItunesSong, q: LyricsQuery): number {
+  const text = (have: string | undefined, want: string, exact: number, partial: number) => {
+    const a = normalized(have ?? '');
+    const b = normalized(want);
+    if (!a || !b) return 0;
+    return a === b ? exact : a.includes(b) || b.includes(a) ? partial : 0;
+  };
+  const gap = song.trackTimeMillis && q.durationMs > 0 ? Math.abs(song.trackTimeMillis - q.durationMs) : Infinity;
+  return text(song.trackName, q.title, 20, 10) + text(song.artistName, q.artist, 15, 5) + (gap < 3000 ? 10 : gap < 10_000 ? 5 : 0);
+}
+
+/** Apple's word timing, keyless: the recording's Apple id (iTunes search), then PaxSenix's TTML for it. */
+export async function paxSenix(q: LyricsQuery): Promise<Parsed | null> {
+  const found = json<{ results?: ItunesSong[] }>(
+    await lyricsGet(urlWith('https://itunes.apple.com/search', { term: `${q.title} ${q.artist}`, entity: 'song', limit: 10 })),
+  );
+  const best = (found?.results ?? [])
+    .map((song) => ({ song, score: itunesScore(song, q) }))
+    .sort((a, b) => b.score - a.score)[0];
+  if (!best?.song.trackId || best.score < 10) return null;
+  const body = await lyricsGet(urlWith('https://lyrics.paxsenix.org/apple-music/lyrics', { id: best.song.trackId, ttml: 'true' }), {
+    patient: true,
+  });
+  return body ? parseProvider(body) : null;
+}
+
+/** Musixmatch's timings through PaxSenix's authenticated API: only with the listener's own key. */
+export async function paxSenixMusixmatch(q: LyricsQuery): Promise<Parsed | null> {
+  const key = paxSenixKey();
+  if (!key) return null;
+  const body = await lyricsGet(urlWith('https://api.paxsenix.org/lyrics/musixmatch', { t: q.title, a: q.artist, d: seconds(q.durationMs) }), {
+    headers: { Authorization: `Bearer ${key}` },
+    patient: true,
+  });
+  return body ? parseProvider(body) : null;
+}
+
 // ---- Unison (Unison.kt) -----------------------------------------------------------------------
 
 export async function unison(q: LyricsQuery): Promise<Parsed | null> {
@@ -160,7 +208,7 @@ export async function unison(q: LyricsQuery): Promise<Parsed | null> {
   if (data!.format?.toLowerCase() === 'ttml') return fromTtml(text);
   if (data!.syncType?.toLowerCase() === 'plain') return fromLines(plainLines(text));
   const enhanced = parseEnhancedLrc(text);
-  return fromLines(enhanced.length ? enhanced : parseLrc(text));
+  return fromLines(enhanced.length ? enhanced : parseLrc(text), text);
 }
 
 // ---- LyricsPlus (LyricsPlus.kt) ------------------------------------------------------------------
@@ -367,7 +415,7 @@ export async function kugou(q: LyricsQuery): Promise<Parsed | null> {
     const lrc = new TextDecoder().decode(Uint8Array.from(atob(download.content), (c) => c.charCodeAt(0)));
     const stripped = stripKugouCredits(lrc);
     if (isKugouInstrumentalNotice(stripped)) return null;
-    return fromLines(parseLrc(stripped));
+    return fromLines(parseLrc(stripped), stripped);
   } catch {
     return null;
   }
@@ -392,7 +440,7 @@ export async function lrclib(q: LyricsQuery): Promise<Parsed | null> {
       .filter((h) => h.syncedLyrics?.trim())
       .sort((a, b) => Math.abs((a.duration ?? 0) - secs) - Math.abs((b.duration ?? 0) - secs))[0]?.syncedLyrics;
   }
-  return synced ? fromLines(parseLrc(synced)) : null;
+  return synced ? fromLines(parseLrc(synced), synced) : null;
 }
 
 // ---- Genius (Genius.kt) ---------------------------------------------------------------------------

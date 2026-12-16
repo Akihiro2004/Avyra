@@ -13,7 +13,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.avyra.music.data.sources.TrackMatcher
 import com.avyra.music.playback.PlaybackService
-import com.avyra.music.playback.auto.AutoLibrary
+import com.avyra.music.data.YtMusicRepository
+import com.avyra.music.data.model.SearchFilter
+import com.avyra.music.data.model.SearchResult
+import com.avyra.music.data.model.Song
+import kotlinx.coroutines.runBlocking
 import com.avyra.music.playback.toMediaItem
 import com.google.common.util.concurrent.ListenableFuture
 import org.junit.After
@@ -92,6 +96,13 @@ class WrongSongDiagnosisTest {
         }
     }
 
+    /** The song behind a car search row: the same search, read straight from the repository. */
+    private fun songFor(mediaId: String): Song? = runBlocking {
+        YtMusicRepository.search(QUERY, SearchFilter.SONGS).getOrNull().orEmpty()
+            .mapNotNull { (it as? SearchResult.Track)?.song ?: (it as? SearchResult.TopTrack)?.song }
+            .firstOrNull { mediaId.endsWith(it.videoId) }
+    }
+
     private fun searchResults(): List<MediaItem> {
         val search = onMain { browser.search(QUERY, null) }.await()
         check(search.resultCode == LibraryResult.RESULT_SUCCESS) { "search failed" }
@@ -104,7 +115,7 @@ class WrongSongDiagnosisTest {
         assertTrue("'$QUERY' returned nothing", hits.isNotEmpty())
 
         val top = hits[0]
-        val song = requireNotNull(AutoLibrary.songFor(top.mediaId)) { "no song behind ${top.mediaId}" }
+        val song = requireNotNull(songFor(top.mediaId)) { "no song behind ${top.mediaId}" }
         val claimed = TrackMatcher.secondsOf(song.durationText)
 
         Log.w(TAG, "row: '${song.title}' - '${song.artist}'  id=${song.videoId}  says ${song.durationText}")
@@ -155,7 +166,7 @@ class WrongSongDiagnosisTest {
     fun aTrackThatDoesNotMatchItsRowIsThrownAwayAndFetchedAgain() {
         val hits = searchResults()
         assertTrue("'$QUERY' returned nothing", hits.isNotEmpty())
-        val real = requireNotNull(AutoLibrary.songFor(hits[0].mediaId))
+        val real = requireNotNull(songFor(hits[0].mediaId))
 
         // Same stream, but the row now claims ten minutes.
         val misTimed = real.copy(durationText = "10:00")

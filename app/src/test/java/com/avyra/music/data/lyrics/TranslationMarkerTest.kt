@@ -16,4 +16,29 @@ class TranslationMarkerTest {
         val body = "Je t'aimerai toujours\n0001\nNe pleure pas ce soir"
         assertEquals(listOf("Je t'aimerai toujours", "Ne pleure pas ce soir"), LyricsTranslation.splitMarked(body))
     }
+
+    @Test
+    fun romanizedAnswersSplitOnTheMarkerDigitsGoogleLeaves() {
+        // Google's dt=rm answers, as returned: the private-use characters are gone.
+        assertEquals(
+            listOf("Wǒ ài nǐ", "yuèliàng dàibiǎo wǒ de xīn", "2024 wǒmen"),
+            LyricsTranslation.splitRomanized("Wǒ ài nǐ\n0001\nyuèliàng dàibiǎo wǒ de xīn\n0002\n2024 wǒmen", 3),
+        )
+        assertEquals(
+            listOf("Kiminonaha", "yoru ni kakeru", "itoshi teru"),
+            LyricsTranslation.splitRomanized("Kiminonaha  0001  yoru ni kakeru  0002  itoshi teru", 3),
+        )
+        assertEquals(listOf("salanghaeyo", "bogo sip-eo"), LyricsTranslation.splitRomanized("salanghaeyo\n0001\nbogo sip-eo", 2))
+    }
+
+    @Test
+    fun romanizedMarkersStillSplitWhenKept() {
+        assertEquals(listOf("a", "b"), LyricsTranslation.splitRomanized("a\n0001\nb", 2))
+    }
+
+    @Test
+    fun aMissingRomanizedMarkerIsNotGuessed() {
+        assertEquals(null, LyricsTranslation.splitRomanized("Wǒ ài nǐ yuèliàng", 2))
+        assertEquals(listOf("only line"), LyricsTranslation.splitRomanized("only line", 1))
+    }
 }

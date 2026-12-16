@@ -89,7 +89,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.avyra.music.data.listentogether.PartyPermissions
 import com.avyra.music.R
-import com.avyra.music.data.listentogether.JamInviteLink
 import com.avyra.music.data.listentogether.ListenTogether
 import com.avyra.music.data.listentogether.PartyActivity
 import com.avyra.music.data.listentogether.PartyMember
@@ -190,14 +189,7 @@ fun ListenTogetherScreen(
     }
 
     /** The invite URL for a code, pointing at whichever server holds the party. */
-    val inviteLinkFor: (String) -> String = { partyCode ->
-        val host = ListenTogether.activePartyServerBase()
-        if (host == null || host == ListenTogether.defaultServer) {
-            JamInviteLink.url(partyCode, null)
-        } else {
-            JamInviteLink.url(partyCode, host)
-        }
-    }
+    val inviteLinkFor: (String) -> String = ListenTogether::inviteLink
 
     /** The system chooser, with the link and the spoken-aloud code together. */
     val shareInvite: () -> Unit = {
