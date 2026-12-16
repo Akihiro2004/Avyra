@@ -2,6 +2,50 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.13
+
+Your phone and computer work together now. Also new: karaoke, Bit-Perfect audio on Windows, and more lyrics sources.
+
+### Added
+
+- **Avyra Connect.** Pair your phone with Avyra on your computer when both are on the same Wi-Fi: on the computer, open Settings → Connect to Phone and choose **Pair**, then check that the code matches and accept it on the phone. Once paired, either one can control what's playing, and the computer can use lyrics your phone already found. Everything between the two is encrypted, and nothing goes through a server.
+- **Karaoke.** Turn the singer down and sing along, on the phone and the computer. The first time, Avyra downloads its vocal model (about 27 MB).
+- **Bit-Perfect audio (Windows).** Send music straight to your DAC or audio interface, untouched, using WASAPI Exclusive mode. Turn it on in Settings → Playback.
+- **New lyrics sources:**
+  - **PaxSenix:** Apple Music's word-by-word timing, with no account or key needed. On the phone and the computer.
+  - **PaxSenix: Musixmatch:** Musixmatch's timing, using your own PaxSenix API key. On the phone and the computer: add the key in Lyrics Sources.
+  - **PaxSenix: Spotify:** Spotify's lyrics, using your own PaxSenix API key. Phone only.
+- **Phone:**
+  - **Choose what Home shows.** Hide or show each row on Home.
+  - **Suggestions for your own playlists**, even ones YouTube has nothing to suggest for.
+  - **Scrobble to your own Resonance server.**
+  - **A proxy for Avyra's traffic**, HTTP or SOCKS.
+  - **Swedish and Persian.**
+- **Android Auto.** A rebuilt library with Quick picks, Liked, Recent and Library tabs, plus Listen Together controls in the car.
+- **Desktop:** sort and search an album's songs, and share an artist.
+
+### Changed
+
+- **Phone:** a redesigned queue.
+- **Desktop:** Connect to Phone and Bit-Perfect are listed in Settings, and Settings search finds them.
+
+### Fixed
+
+- **Mac:**
+  - Signing in with Google no longer gets stuck at the passkey step. Avyra now asks for your password or phone instead.
+  - The full-screen player's close button sits next to the window buttons, and the duplicate full-screen button is gone.
+- **Phone:** **Pronounce** works again for Chinese, Japanese and Korean lyrics longer than one line.
+- **Discord:** the buttons on your profile show the right labels again.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.13.exe`. Avyra 1.1.12 for Windows updates itself from Settings → Updates.
+- **Mac:** `Avyra-Setup-1.1.13-mac-arm64.dmg` (Apple silicon) or `Avyra-Setup-1.1.13-mac-x64.dmg` (Intel). They're added to the release a few minutes after it's published. Avyra isn't signed with an Apple Developer ID yet, so the first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.13-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.12
 
 Avyra for Mac, and Listen Together from any song, album or playlist.
