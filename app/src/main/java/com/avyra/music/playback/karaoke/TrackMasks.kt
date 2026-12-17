@@ -32,6 +32,12 @@ class TrackMasks(
     private val clean: (index: Int) -> Result,
     /** A clean window kept from an earlier play, or null. */
     private val saved: (index: Int) -> Result.Ready? = { null },
+    /**
+     * A phone strong enough for SCNet to keep well ahead ([KaraokeDevice.strong]): the
+     * playhead gets clean windows from the start, and the fast pass only covers the rest
+     * of the song (for seeks) and a window SCNet couldn't have in time.
+     */
+    private val cleanFirst: () -> Boolean = { false },
 ) : KaraokeMaskSource {
 
     /** SCNet's [stems], or the fast pass's [vocal] mask; frame 0 at [startSeconds] of the track. */
@@ -85,19 +91,26 @@ class TrackMasks(
         cleanWindows.keys.filter { it < playing }.forEach(cleanWindows::remove)
         fastWindows.keys.filter { it < playing - FAST_RANGE || it > playing + FAST_RANGE }.forEach(fastWindows::remove)
         fun live(index: Int) = index in 0..lastIndex
-        // 1. Something under the playhead and the next window at once: a kept clean window, or the fast pass.
-        for (index in playing..playing + 1) {
-            if (!live(index) || cleanWindows.containsKey(index) || fastWindows.containsKey(index)) continue
-            saved(index)?.let { return apply(index, it, isClean = true) }
-            if (!fastOff) return apply(index, fast(index), isClean = false)
-        }
-        // 2. Clean windows kept from an earlier play, just ahead.
+        val strong = cleanFirst() && !cleanOff
+        // Where SCNet works from: the window the playhead will be in once one more is done.
+        val cleanFrom = indexAt(wantedSeconds + cleanSeconds)
+        // 1. Clean windows kept from an earlier play, just ahead: read back in a moment.
         for (index in playing..playing + 2) {
             if (live(index) && !cleanWindows.containsKey(index)) saved(index)?.let { return apply(index, it, isClean = true) }
         }
-        // 3. The fast pass over the rest of the song around the playhead, so a seek finds it cut.
+        // 2. Something under the playhead and the next window at once: SCNet where a strong
+        //    phone can have it in time, the fast pass otherwise.
+        for (index in playing..playing + 1) {
+            if (!live(index) || cleanWindows.containsKey(index) || fastWindows.containsKey(index)) continue
+            // SCNet not ready to run (its model fetching, say): the fast pass after all.
+            if (strong && index >= cleanFrom && cleanAt(index)) return true
+            if (!fastOff) return apply(index, fast(index), isClean = false)
+        }
+        // 3. A strong phone keeps SCNet just ahead before anything else.
+        if (strong && cleanNear(cleanFrom) == true) return true
+        // 4. The fast pass over the rest of the song around the playhead, so a seek finds it cut.
         if (!fastOff) {
-            val index = ((playing + 2)..(playing + FAST_RANGE)).firstOrNull { live(it) && !fastWindows.containsKey(it) }
+            val index = ((playing + 2)..(playing + FAST_RANGE)).firstOrNull { live(it) && !fastWindows.containsKey(it) && !cleanWindows.containsKey(it) }
                 ?: ((playing - FAST_RANGE).coerceAtLeast(0) until playing).firstOrNull { !fastWindows.containsKey(it) }
             if (index != null) {
                 val result = fast(index)
@@ -105,10 +118,16 @@ class TrackMasks(
                 if (result != Result.NotYet) return apply(index, result, isClean = false)
             }
         }
-        if (cleanOff) return false
-        // 4. Clean, from the window the playhead will be in once one more is done.
-        val first = indexAt(wantedSeconds + cleanSeconds)
-        val index = (first..first + 2).firstOrNull { live(it) && !cleanWindows.containsKey(it) } ?: return false
+        // 5. Clean, just ahead (a strong phone already tried, in 3).
+        if (cleanOff || strong) return false
+        return cleanNear(cleanFrom) ?: false
+    }
+
+    /** SCNet for the first of the three windows from [from] that isn't clean yet, or null when all are. */
+    private fun cleanNear(from: Int): Boolean? =
+        (from..from + 2).firstOrNull { it in 0..lastIndex && !cleanWindows.containsKey(it) }?.let(::cleanAt)
+
+    private fun cleanAt(index: Int): Boolean {
         val began = System.nanoTime()
         val result = clean(index)
         if (result is Result.Ready && !result.saved) cleanSeconds = (System.nanoTime() - began) / 1e9

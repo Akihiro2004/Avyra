@@ -9,6 +9,7 @@ Karaoke works on more phones, and skipping around a song no longer brings the si
 ### Changed
 
 - **Karaoke on more phones.** Karaoke used to turn away any phone that couldn't run its stem model at nearly twice playback speed. Now it starts within a couple of seconds on any phone, with a lighter vocal model, then swaps in the full stem model wherever the phone can keep up. Only phones with very little memory are left out.
+- **Karaoke fits itself to your device.** The first time Karaoke runs, it times the full model once and remembers the result. A fast phone or computer goes straight to the full model. A mid-range one starts on the lighter model and switches as the full one catches up. One too slow for the full model stays on the lighter one, without running hot for nothing.
 - **A song you sing again starts clean.** The parts the full model works out are kept on the phone (a few songs' worth), so the next play of the same song uses them right away.
 
 ### Fixed

@@ -67,7 +67,7 @@ class KaraokeMasks(context: Context) {
     fun follow(current: Item?, next: Item?): Pair<TrackMasks?, TrackMasks?> {
         val held = order.toMap()
         order = listOfNotNull(current, next).distinctBy { it.id }.map { item ->
-            item.id to (held[item.id] ?: TrackMasks({ fast(item, it) }, { clean(item, it) }, { load(item, it) }))
+            item.id to (held[item.id] ?: TrackMasks({ fast(item, it) }, { clean(item, it) }, { load(item, it) }, { KaraokeDevice.strong }))
         }
         if (job?.isActive != true) job = scope.launch {
             trimSaved()
@@ -132,12 +132,14 @@ class KaraokeMasks(context: Context) {
             is Audio -> read
             else -> return read as Result
         }
+        val readMillis = System.currentTimeMillis() - began
         val samples = minOf(audio.left.size, StemSeparator.SEGMENT_SAMPLES)
         val result = separator.separate(audio.left.copyOf(samples), audio.right.copyOf(samples))
             ?: return Result.Failed.also { Log.w(TAG, "No stems for ${item.id} window $index") }
-        // The first full window decides whether this phone is worth running it on (KaraokeDevice).
+        // The first full window sorts this phone into its profile (KaraokeDevice): decode and
+        // inference, not the model's one-off loading, which would make every phone look slower.
         if (samples >= StemSeparator.SEGMENT_SAMPLES * 0.9 &&
-            KaraokeDevice.record(TrackMasks.STEP_SECONDS, System.currentTimeMillis() - began) ==
+            KaraokeDevice.record(TrackMasks.STEP_SECONDS, readMillis + result.millis) ==
             KaraokeDevice.Verdict.TooSlow
         ) {
             AutomixModels.deleteKaraoke()

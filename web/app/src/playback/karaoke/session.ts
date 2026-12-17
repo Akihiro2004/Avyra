@@ -6,31 +6,50 @@
  * sliced into model windows for the worker. The page keeps the playing track's samples
  * and masks and, from its last 40 s, the next one's, so it starts already cut.
  *
- * Two workers, a window at a time each, always the one most wanted. The fast one runs
- * open-unmix, weaker but a fraction of the work: the window under the playhead and the next
- * first, then the rest of the song, so a seek anywhere lands on something already cut. The
- * clean one runs SCNet over the window the playhead will be in once one is done and the two
- * after it, each replacing the fast pass's. Every window is kept until the track changes, so
- * a seek back is clean at once. A computer too slow for SCNet to keep up stops it, for good,
- * and keeps the fast pass. Then the next track's start, from its last 40 s.
+ * Two workers, a window at a time each, always the one most wanted (masks.ts nextWindow).
+ * The fast one runs open-unmix, weaker but a fraction of the work, over the whole song, so a
+ * seek anywhere lands on something already cut. The clean one runs SCNet over the window the
+ * playhead will be in once one is done and the two after it, each replacing the fast pass's.
+ * Every window is kept until the track changes, so a seek back is clean at once. Then the
+ * next track's start, from its last 40 s.
+ *
+ * SCNet's second window (the first carries the model's loading) sorts this computer into a
+ * profile that is kept (KaraokeProfile): a strong one has SCNet on the playhead from the start,
+ * a capable one starts on the fast pass, and one too slow for SCNet to keep up stops it, for
+ * good, and keeps the fast pass.
  */
 import workletUrl from './karaoke.worklet.ts?worker&url';
 import { fetchTrackAudio } from '@/playback/automix/fetchAudio';
 import { karaokeRoute, usePlayer } from '@/state/player';
 import { LATENCY } from './dsp';
 import type { KaraokeMessage } from './karaoke.worklet';
-import type { MaskModel, MaskRequest, MaskResponse } from './karaoke.worker';
-import { MODEL_RATE, type MaskWindow, neededWindows, STEP_SEC, WINDOW_SAMPLES } from './masks';
+import type { MaskRequest, MaskResponse } from './karaoke.worker';
+import {
+  type KaraokeProfile,
+  MODEL_RATE,
+  type MaskWindow,
+  neededWindows,
+  nextWindow,
+  STEP_SEC,
+  WINDOW_SAMPLES,
+} from './masks';
 import { useKaraoke } from './store';
 
 const TICK_MS = 250;
 const NEXT_FROM_END_SEC = 40;
-/** Windows ahead of the playhead kept in hand, the one under it included. */
-const AHEAD = 3;
 /** SCNet is too slow here once this many windows in a row take longer than this share of their step. */
 const SLOW_WINDOWS = 2;
 const SLOW_SHARE = 0.8;
-const MODEL_KEY = 'avyra:karaoke-model';
+/** SCNet this many times faster than playback starts the playhead on it (the phone's KaraokeDevice.STRONG_SPEED). */
+const STRONG_SPEED = 2.5;
+/** The kept profile; `vocals` is what versions before 1.1.16 kept for a weak computer. */
+const PROFILE_KEY = 'avyra:karaoke-model';
+
+function storedProfile(): KaraokeProfile {
+  const kept = localStorage.getItem(PROFILE_KEY);
+  if (kept === 'vocals' || kept === 'weak') return 'weak';
+  return kept === 'strong' || kept === 'capable' ? kept : 'unknown';
+}
 
 interface TrackAudio {
   id: string;
@@ -69,9 +88,10 @@ export function startKaraoke(): () => void {
   const workers: Record<Pass, Worker> = { fast: spawn('fast'), clean: spawn('clean') };
   const busy: Record<Pass, boolean> = { fast: false, clean: false };
   let current = '';
-  /** SCNet, until a computer turns out too slow for it (or it fails here); then the fast pass alone. */
-  let model: MaskModel = localStorage.getItem(MODEL_KEY) === 'vocals' ? 'vocals' : 'stems';
+  let profile = storedProfile();
   let slowWindows = 0;
+  /** SCNet windows worked out this visit: the first carries the model's one-off loading, so it isn't timed. */
+  let cleanWindows = 0;
   /** How long the last SCNet window took, so the clean pass aims where the playhead will be. */
   let cleanSec = 0;
 
@@ -102,25 +122,14 @@ export function startKaraoke(): () => void {
 
   /** The window [pass]'s worker should do next, or null when it has nothing to do. */
   function wanted(pass: Pass): { track: TrackAudio; index: number } | null {
-    if (!current || (pass === 'clean' && model !== 'stems')) return null;
+    if (!current) return null;
     const track = load(current);
     if (track.failed) return null;
     const sec = route?.audio.currentTime ?? 0;
-    const [first] = neededWindows(sec);
-    const missing = (k: number) => k >= 0 && k < track.end && !track.windows.has(k);
-    if (pass === 'fast') {
-      for (let k = first; k < first + 2; k++) if (missing(k)) return { track, index: k };
-      // The rest of the song, ahead then behind, once its length is known.
-      if (Number.isFinite(track.end)) {
-        for (let k = first + 2; k < track.end; k++) if (missing(k)) return { track, index: k };
-        for (let k = 0; k < first; k++) if (missing(k)) return { track, index: k };
-      }
-    } else {
-      const [from] = neededWindows(sec + cleanSec);
-      for (let k = from; k < from + AHEAD && k < track.end; k++) {
-        if (!track.windows.get(k)?.clean) return { track, index: k };
-      }
-    }
+    const k = nextWindow(pass, sec, track.end, track.windows, cleanSec, profile);
+    if (k !== null) return { track, index: k };
+    // The next track's start: SCNet's on a strong computer, the fast pass's on a weak one, either otherwise.
+    if ((pass === 'clean' && profile === 'weak') || (pass === 'fast' && profile === 'strong')) return null;
     const { queue, index } = usePlayer.getState();
     const next = queue[index + 1]?.track.videoId;
     const duration = route?.audio.duration ?? NaN;
@@ -170,9 +179,16 @@ export function startKaraoke(): () => void {
     }
     const clean = m.model === 'stems';
     if (clean) {
-      slowWindows = m.ms > STEP_SEC * 1000 * SLOW_SHARE ? slowWindows + 1 : 0;
-      if (slowWindows >= SLOW_WINDOWS) useVocalsModel(true);
       cleanSec = m.ms / 1000;
+      if (++cleanWindows > 1) {
+        slowWindows = m.ms > STEP_SEC * 1000 * SLOW_SHARE ? slowWindows + 1 : 0;
+        if (slowWindows >= SLOW_WINDOWS) useVocalsModel(true);
+        else if (profile === 'unknown') {
+          profile = (STEP_SEC * 1000) / m.ms >= STRONG_SPEED ? 'strong' : 'capable';
+          localStorage.setItem(PROFILE_KEY, profile);
+          console.info(`[karaoke] SCNet at ${((STEP_SEC * 1000) / m.ms).toFixed(2)}x here: ${profile}`);
+        }
+      }
     }
     // A late fast window never covers a clean one.
     if (track && (clean || !track.windows.get(m.index)?.clean)) {
@@ -184,10 +200,10 @@ export function startKaraoke(): () => void {
   }
 
   function useVocalsModel(forGood: boolean) {
-    if (model === 'vocals') return;
+    if (profile === 'weak') return;
     console.warn(`[karaoke] SCNet ${forGood ? 'is too slow' : 'failed'} here; using open-unmix`);
-    model = 'vocals';
-    if (forGood) localStorage.setItem(MODEL_KEY, model);
+    profile = 'weak';
+    if (forGood) localStorage.setItem(PROFILE_KEY, profile);
     // Its session holds ~1 GB; the fast pass carries on alone.
     workers.clean.terminate();
   }

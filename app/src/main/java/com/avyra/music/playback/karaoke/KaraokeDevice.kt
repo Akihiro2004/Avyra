@@ -17,14 +17,21 @@ import kotlinx.coroutines.flow.asStateFlow
  * 7.8 s segment in ~0.85 GB, so they need the memory and cores of a recent phone.
  *
  * Two steps for the clean pass. A phone short of memory or cores never gets it ([mayRun]),
- * so it never downloads a model it can't use. Any other phone is timed on the first full
- * window it works out ([record]): one slower than [MIN_SPEED] times real time would spend
- * minutes of heat for a few clean seconds, so it keeps the fast pass only and its model is
- * deleted. The verdict is kept until the app is updated, since a new version may run the
- * model faster.
+ * so it never downloads a model it can't use. Any other phone is timed once, on the first
+ * full window it works out ([record]), and sorted into a profile that is kept:
+ *
+ * - [Verdict.Strong], [STRONG_SPEED]x real time or more: SCNet covers the playhead from the
+ *   start; the fast pass only fills in around it (for seeks).
+ * - [Verdict.Capable]: the fast pass first, SCNet replacing it as it catches up.
+ * - [Verdict.TooSlow], under [MIN_SPEED]x: minutes of heat for a few clean seconds, so the
+ *   fast pass only, and its model is deleted.
+ *
+ * Until it is timed a phone is treated as Capable. The verdict is kept until the app is
+ * updated, since a new version may run the model faster.
  */
 object KaraokeDevice {
-    enum class Verdict { Unknown, Capable, TooSlow }
+    /** Stored by ordinal: new ones go at the end. */
+    enum class Verdict { Unknown, Capable, TooSlow, Strong }
 
     private val _verdict = MutableStateFlow(Verdict.Unknown)
     val verdict: StateFlow<Verdict> = _verdict.asStateFlow()
@@ -39,6 +46,9 @@ object KaraokeDevice {
 
     /** Whether the clean pass runs here: [mayRun], and not timed too slow. */
     val clean: Boolean get() = mayRun && _verdict.value != Verdict.TooSlow
+
+    /** Fast enough for SCNet to cover the playhead from the start, the fast pass only filling in. */
+    val strong: Boolean get() = clean && _verdict.value == Verdict.Strong
 
     private var prefs: SharedPreferences? = null
 
@@ -71,7 +81,11 @@ object KaraokeDevice {
     fun record(audioSeconds: Double, millis: Long): Verdict {
         if (_verdict.value != Verdict.Unknown) return _verdict.value
         val speed = audioSeconds * 1000.0 / millis.coerceAtLeast(1)
-        val verdict = if (speed >= MIN_SPEED) Verdict.Capable else Verdict.TooSlow
+        val verdict = when {
+            speed >= STRONG_SPEED -> Verdict.Strong
+            speed >= MIN_SPEED -> Verdict.Capable
+            else -> Verdict.TooSlow
+        }
         Log.i(TAG, "separated ${"%.1f".format(audioSeconds)} s in $millis ms (${"%.2f".format(speed)}x): $verdict")
         _verdict.value = verdict
         prefs?.edit()
@@ -99,4 +113,11 @@ object KaraokeDevice {
      * play would be mostly the fast pass anyway while the phone runs hot the whole song.
      */
     private const val MIN_SPEED = 0.5
+
+    /**
+     * How fast the clean pass has to be to start on it rather than the fast pass. Minutes of
+     * SCNet heat a phone up: a Galaxy S25 charging at the same time slowed to ~55% of its
+     * first window's speed, so a phone starting at 2.5x still stays ahead of playback.
+     */
+    private const val STRONG_SPEED = 2.5
 }

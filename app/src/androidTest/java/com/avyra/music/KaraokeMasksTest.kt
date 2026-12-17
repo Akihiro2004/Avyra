@@ -77,6 +77,33 @@ class KaraokeMasksTest {
         masks.stop()
     }
 
+    @Test
+    fun strongProfileStartsOnScnet() {
+        AutomixModels.install(context)
+        KaraokeDevice.install(context)
+        if (InstrumentationRegistry.getArguments().getString("forceClean") == "true") {
+            KaraokeDevice::class.java.getDeclaredField("mayRun").apply { isAccessible = true }.setBoolean(null, true)
+        }
+        if (!KaraokeDevice.clean) return
+        // The profile a phone at 2.5x or more is kept as.
+        @Suppress("UNCHECKED_CAST")
+        val verdict = KaraokeDevice::class.java.getDeclaredField("_verdict").apply { isAccessible = true }
+            .get(null) as kotlinx.coroutines.flow.MutableStateFlow<KaraokeDevice.Verdict>
+        verdict.value = KaraokeDevice.Verdict.Strong
+        File(context.cacheDir, "karaoke").deleteRecursively()
+        val song = File(context.cacheDir, "karaoke-test.wav").also { writeSong(it, SECONDS) }
+        val item = KaraokeMasks.Item("karaoke-strong", Uri.fromFile(song), SECONDS.toDouble())
+
+        val masks = KaraokeMasks(context)
+        val track = masks.follow(item, null).first!!
+        val began = System.currentTimeMillis()
+        waitFor(300_000) { track.ready }
+        log("strong: cutting after ${System.currentTimeMillis() - began} ms, fast pass: ${fast(track)}")
+        assertTrue("a strong phone starts on SCNet", track.ready && !fast(track))
+        masks.stop()
+        verdict.value = KaraokeDevice.Verdict.Unknown
+    }
+
     /** Whether the playhead reads a fast window: one whose drums, bass and instruments all match. */
     private fun fast(track: TrackMasks): Boolean {
         val bins = StemSeparator.BINS

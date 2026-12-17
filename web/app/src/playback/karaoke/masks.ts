@@ -28,6 +28,47 @@ export function neededWindows(sec: number): [number, number] {
   return [first, first + 1];
 }
 
+/** Windows ahead of the playhead SCNet keeps in hand. */
+export const AHEAD = 3;
+
+/**
+ * How this computer runs Karaoke, timed once on SCNet and kept: `strong` starts the playhead
+ * on SCNet, the fast pass only covering the rest of the song (for seeks); `capable` starts on
+ * the fast pass and lets SCNet replace it; `weak` keeps the fast pass alone; `unknown` is
+ * capable until timed, with the fast pass held to the playhead so the timing is fair.
+ */
+export type KaraokeProfile = 'unknown' | 'capable' | 'strong' | 'weak';
+
+/**
+ * The window `pass` should work out next for a track `end` windows long (Infinity until its
+ * audio is decoded), or null when it has nothing to do. `cleanSec` is how long SCNet's last
+ * window took: SCNet works from where the playhead will be once one more is done.
+ */
+export function nextWindow(
+  pass: 'fast' | 'clean',
+  sec: number,
+  end: number,
+  windows: ReadonlyMap<number, { clean: boolean }>,
+  cleanSec: number,
+  profile: KaraokeProfile,
+): number | null {
+  const [first] = neededWindows(sec);
+  const [cleanFrom] = neededWindows(sec + cleanSec);
+  const live = (k: number) => k >= 0 && k < end;
+  if (pass === 'clean') {
+    if (profile === 'weak') return null;
+    for (let k = cleanFrom; k < cleanFrom + AHEAD && live(k); k++) if (!windows.get(k)?.clean) return k;
+    return null;
+  }
+  // A strong computer leaves the windows SCNet is about to do to SCNet.
+  const free = (k: number) => live(k) && !windows.has(k) && !(profile === 'strong' && k >= cleanFrom && k < cleanFrom + AHEAD);
+  for (let k = first; k < first + 2; k++) if (free(k)) return k;
+  if (profile === 'unknown' || !Number.isFinite(end)) return null;
+  for (let k = first + 2; k < end; k++) if (free(k)) return k;
+  for (let k = 0; k < first; k++) if (free(k)) return k;
+  return null;
+}
+
 /** A whole song's windows, kept so a seek back is cut at once: ~1.4 MB a window, ~50 MB a 4-minute song. */
 export class MaskStore {
   private readonly windows = new Map<number, MaskWindow>();

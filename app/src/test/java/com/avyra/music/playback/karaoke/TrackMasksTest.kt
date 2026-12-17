@@ -159,4 +159,34 @@ class TrackMasksTest {
         masks.step()
         assertEquals(200, answer(masks, 8.0))
     }
+
+    @Test
+    fun `a strong phone starts on SCNet and fills the rest of the song with the fast pass`() {
+        val order = mutableListOf<String>()
+        val masks = TrackMasks(
+            { index ->
+                order += "fast $index"
+                if (index < 9) TrackMasks.Result.Ready(fastWindow(index, 30), count = 3) else TrackMasks.Result.PastEnd
+            },
+            { index -> order += "clean $index"; TrackMasks.Result.Ready(window(index, value = 200)) },
+            cleanFirst = { true },
+        )
+        repeat(7) { masks.step() }
+        assertEquals(listOf("clean 0", "clean 1", "clean 2", "fast 3", "fast 6", "fast 9"), order)
+        assertEquals(200, answer(masks, 1.0))
+    }
+
+    @Test
+    fun `a strong phone takes the fast pass while SCNet can't run yet`() {
+        val fastAsked = mutableListOf<Int>()
+        val masks = TrackMasks(
+            { index -> fastAsked += index; TrackMasks.Result.Ready(fastWindow(index, 30), count = 3) },
+            { TrackMasks.Result.NotYet },
+            cleanFirst = { true },
+        )
+        // SCNet's model still fetching: the playhead is cut by the fast pass anyway.
+        masks.step()
+        assertEquals(listOf(0), fastAsked)
+        assertTrue(masks.ready)
+    }
 }
