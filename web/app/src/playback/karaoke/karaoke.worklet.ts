@@ -70,7 +70,6 @@ class KaraokeProcessor extends AudioWorkletProcessor {
       return sample >= 0 && store.maskAt(sample, sampleRate, channel, into);
     });
     this.fed += frames;
-    if (this.fed % (sampleRate | 0) < frames) store.dropBefore(trackSec - 2);
     for (let i = 0; i < frames; i++) {
       sink[0]![i] = this.output[i * 2]!;
       sink[1]![i] = this.output[i * 2 + 1]!;

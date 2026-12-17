@@ -32,13 +32,11 @@ describe('masks', () => {
     expect(answer(store, 2 * STEP_SEC + 1)).toBeNull();
   });
 
-  it('lets go of windows behind the playhead', () => {
+  it('takes a newer window for an index over an older one', () => {
     const store = new MaskStore();
-    [0, 1, 2].forEach((k) => store.add(k, window(k)));
-    store.dropBefore(2 * STEP_SEC + 1);
-    expect(store.has(0)).toBe(false);
-    expect(store.has(1)).toBe(false);
-    expect(answer(store, 2 * STEP_SEC + 1)).toBe(3);
+    store.add(0, window(0));
+    store.add(0, { ...window(0), values: window(4).values });
+    expect(answer(store, 5)).toBe(5);
   });
 
   it('steps by less than a segment, so the windows overlap', () => {

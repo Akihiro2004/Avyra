@@ -70,7 +70,7 @@ object AutomixModels {
     /** The models this phone has a use for: Karaoke's only once it is on in Settings, and only where it may run. */
     private fun wanted(): List<Model> =
         if (com.avyra.music.data.settings.AppSettings.karaokeFeature.value &&
-            com.avyra.music.playback.karaoke.KaraokeDevice.mayRun
+            com.avyra.music.playback.karaoke.KaraokeDevice.clean
         ) EVERY else AUTOMIX
 
     /** The wanted models together, for the settings line that says what is being fetched. */
@@ -141,8 +141,15 @@ object AutomixModels {
     /** Settings' Download / Retry: fetch whatever is missing now, whether or not Automix is on. */
     fun download() = request(wanted(), force = true)
 
-    /** Karaoke switched on: its model now, whatever a recent failure says. */
-    fun downloadKaraoke() = request(KARAOKE, force = true)
+    /**
+     * Karaoke switched on: its models now, whatever a recent failure says. The vocal model
+     * first, unpacked from the APK in a moment, so the fast pass needn't wait for SCNet's
+     * download; SCNet's only where this phone runs the clean pass.
+     */
+    fun downloadKaraoke() = request(
+        if (com.avyra.music.playback.karaoke.KaraokeDevice.clean) listOf(VOCALS) + KARAOKE else listOf(VOCALS),
+        force = true,
+    )
 
     /**
      * Karaoke's model only, once this phone has turned out too slow for it: the space

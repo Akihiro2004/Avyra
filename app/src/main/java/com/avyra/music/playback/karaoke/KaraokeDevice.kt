@@ -12,15 +12,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Whether this phone can run Karaoke: the stem separator ([StemSeparator]) works a 7.8 s
- * segment of a song ahead of the playhead in ~0.85 GB, and has to stay ahead of playback.
- * A flagship does that with room to spare; a mid-range phone usually can't keep up, and a
- * phone with little memory would have the app killed under it.
+ * What this phone can run for Karaoke. Open-unmix's vocal mask (the fast pass) runs on any
+ * phone that isn't a low-memory one. SCNet's stems (the clean pass, [StemSeparator]) work a
+ * 7.8 s segment in ~0.85 GB, so they need the memory and cores of a recent phone.
  *
- * Two steps. A phone short of memory or cores is turned away at once ([mayRun]), before
- * its user downloads a model it can't use. Any other phone is timed on the first full
- * window it works out ([record]): one that prepares song faster than [MIN_SPEED] times
- * real time passes, a slower one is told Karaoke needs a faster phone and its model is
+ * Two steps for the clean pass. A phone short of memory or cores never gets it ([mayRun]),
+ * so it never downloads a model it can't use. Any other phone is timed on the first full
+ * window it works out ([record]): one slower than [MIN_SPEED] times real time would spend
+ * minutes of heat for a few clean seconds, so it keeps the fast pass only and its model is
  * deleted. The verdict is kept until the app is updated, since a new version may run the
  * model faster.
  */
@@ -30,13 +29,16 @@ object KaraokeDevice {
     private val _verdict = MutableStateFlow(Verdict.Unknown)
     val verdict: StateFlow<Verdict> = _verdict.asStateFlow()
 
-    /** Karaoke is out of reach here: too little memory or too few cores, or timed too slow. */
+    /** Karaoke is out of reach here: a low-memory phone, where even the fast pass would crowd playback out. */
     private val _unsupported = MutableStateFlow(false)
     val unsupported: StateFlow<Boolean> = _unsupported.asStateFlow()
 
-    /** Whether this phone may try Karaoke at all; settles at [install], false until then. */
+    /** Whether this phone may try the clean pass at all; settles at [install], false until then. */
     @Volatile var mayRun = false
         private set
+
+    /** Whether the clean pass runs here: [mayRun], and not timed too slow. */
+    val clean: Boolean get() = mayRun && _verdict.value != Verdict.TooSlow
 
     private var prefs: SharedPreferences? = null
 
@@ -57,7 +59,7 @@ object KaraokeDevice {
         } else {
             Verdict.Unknown
         }
-        _unsupported.value = !mayRun || _verdict.value == Verdict.TooSlow
+        _unsupported.value = manager == null || manager.isLowRamDevice
         Log.i(TAG, "memory ${memory.totalMem / 1_000_000} MB, ${Runtime.getRuntime().availableProcessors()} cores: " +
             "may run $mayRun, verdict ${_verdict.value}")
     }
@@ -72,7 +74,6 @@ object KaraokeDevice {
         val verdict = if (speed >= MIN_SPEED) Verdict.Capable else Verdict.TooSlow
         Log.i(TAG, "separated ${"%.1f".format(audioSeconds)} s in $millis ms (${"%.2f".format(speed)}x): $verdict")
         _verdict.value = verdict
-        _unsupported.value = verdict == Verdict.TooSlow
         prefs?.edit()
             ?.putInt(KEY_VERDICT, verdict.ordinal)
             ?.putInt(KEY_VERSION, BuildConfig.VERSION_CODE)
@@ -92,10 +93,10 @@ object KaraokeDevice {
     private const val MIN_CORES = 8
 
     /**
-     * How much faster than playback Karaoke has to prepare song on its first, cool window.
-     * Minutes of it heat a phone up: a Galaxy S25 charging at the same time slowed to ~55%
-     * of its first window's speed. A phone has to stay above 1x through that, so its first
-     * window has to manage nearly twice playback.
+     * How fast the clean pass has to be on its first, cool window to be worth running. Below
+     * playback speed it can't clean everything on a first play, but it skips ahead, the fast
+     * pass covers the gaps and what it cleaned is kept for the next play. Below half, a first
+     * play would be mostly the fast pass anyway while the phone runs hot the whole song.
      */
-    private const val MIN_SPEED = 1.8
+    private const val MIN_SPEED = 0.5
 }

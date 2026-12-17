@@ -28,6 +28,7 @@ export function neededWindows(sec: number): [number, number] {
   return [first, first + 1];
 }
 
+/** A whole song's windows, kept so a seek back is cut at once: ~1.4 MB a window, ~50 MB a 4-minute song. */
 export class MaskStore {
   private readonly windows = new Map<number, MaskWindow>();
 
@@ -41,12 +42,6 @@ export class MaskStore {
 
   clear() {
     this.windows.clear();
-  }
-
-  /** Lets go of the windows wholly behind `sec`. */
-  dropBefore(sec: number) {
-    const [first] = neededWindows(sec);
-    for (const index of this.windows.keys()) if (index < first) this.windows.delete(index);
   }
 
   windowFor(sec: number): MaskWindow | null {

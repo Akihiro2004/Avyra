@@ -2,6 +2,28 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.16
+
+Karaoke works on more phones, and skipping around a song no longer brings the singer back.
+
+### Changed
+
+- **Karaoke on more phones.** Karaoke used to turn away any phone that couldn't run its stem model at nearly twice playback speed. Now it starts within a couple of seconds on any phone, with a lighter vocal model, then swaps in the full stem model wherever the phone can keep up. Only phones with very little memory are left out.
+- **A song you sing again starts clean.** The parts the full model works out are kept on the phone (a few songs' worth), so the next play of the same song uses them right away.
+
+### Fixed
+
+- **Skipping around keeps the vocals out.** Tapping a lyric or dragging to another moment played the original song, singer and all, for a few seconds while Karaoke caught up. Karaoke now covers the whole song early on and keeps what it has done, so a jump forward or back stays cut. On Windows and Mac this uses a second, lighter model alongside the full one.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.16.exe`. Avyra 1.1.14 and later for Windows update themselves from Settings → Updates.
+- **Mac:** `Avyra-Setup-1.1.16-mac-arm64.dmg` (Apple silicon) or `Avyra-Setup-1.1.16-mac-x64.dmg` (Intel). They're added to the release a few minutes after it's published. Avyra isn't signed with an Apple Developer ID yet, so the first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.16-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.15
 
 Karaoke works on phones now, and takes the vocals out much more cleanly.
