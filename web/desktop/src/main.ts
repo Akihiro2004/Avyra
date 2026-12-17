@@ -99,6 +99,12 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 // minutes. Measured: 273 MB → 123 MB in the page's process.
 app.commandLine.appendSwitch('js-flags', '--expose-gc');
 
+// Karaoke's stem model (SCNet) runs ~2x faster than the song on four WebAssembly threads
+// and slower than it on one; the threads need SharedArrayBuffer, which Chromium otherwise
+// keeps for cross-origin-isolated pages. Isolating the page instead would block the
+// artwork and embeds it loads from other origins.
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
+
 // macOS: no passkeys in the sign-in windows. Touch ID and iCloud Keychain
 // passkeys for google.com need what only a browser gets from Apple (the
 // web-browser public-key-credential entitlement, or Google listing this app

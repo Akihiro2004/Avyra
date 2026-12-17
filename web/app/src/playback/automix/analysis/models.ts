@@ -399,6 +399,94 @@ async function vocalRun(left: Float32Array, right: Float32Array) {
   return { input, target: out[s.outputNames[0]!]!.data as Float32Array, frames };
 }
 
+// ---- SCNet stems, Karaoke's vocal share (StemSeparator.kt) --------------------------------
+
+/** SCNet's fixed segment at VOCAL_SR (~7.8 s), and its own right padding to an odd number of hops. */
+export const STEM_SEGMENT = 343_980;
+const STEM_PADDED = 345_088;
+const STEM_FRAMES = STEM_PADDED / VOCAL_HOP + 1;
+const STEM_VOCALS = 3;
+
+let stemSession: Promise<ort.InferenceSession | null> | null = null;
+
+/**
+ * Karaoke's mask from SCNet (MIT, github.com/starrytong/SCNet), as the phone works it out:
+ * the vocal stem's share of every bin's power, 8 bits a cell, `[channel][bin][frame]` over
+ * the segment's real frames, frame f centred on sample f * 1024. Stereo at VOCAL_SR, at most
+ * STEM_SEGMENT long (shorter is zero-padded, as at a track's end).
+ *
+ * The export keeps the STFT and its normalisation outside the model; these are SCNet's own:
+ * a rectangular-window `normalized` STFT, centred (reflect-padded), and the whole spectrum
+ * shifted and scaled by its mean and standard deviation.
+ */
+export async function stemVocalMask(
+  left: Float32Array,
+  right: Float32Array,
+): Promise<{ values: Uint8Array; frames: number } | null> {
+  if (left.length < 1 || left.length > STEM_SEGMENT || left.length !== right.length) return null;
+  stemSession ??= session('/models/stems_scnet_q8.onnx');
+  const s = await stemSession;
+  if (!s) return null;
+
+  const cells = VOCAL_BINS * STEM_FRAMES;
+  const input = new Float32Array(4 * cells);
+  const half = VOCAL_FFT / 2;
+  const norm = 1 / Math.sqrt(VOCAL_FFT);
+  const re = new Float64Array(VOCAL_FFT);
+  const im = new Float64Array(VOCAL_FFT);
+  [left, right].forEach((samples, c) => {
+    const at = (i: number) => (i < samples.length ? samples[i]! : 0);
+    const padded = new Float32Array(STEM_PADDED + VOCAL_FFT);
+    for (let i = 0; i < STEM_PADDED; i++) padded[half + i] = at(i);
+    for (let i = 1; i <= half; i++) {
+      padded[half - i] = at(i);
+      padded[half + STEM_PADDED - 1 + i] = at(STEM_PADDED - 1 - i);
+    }
+    for (let f = 0; f < STEM_FRAMES; f++) {
+      for (let i = 0; i < VOCAL_FFT; i++) {
+        re[i] = padded[f * VOCAL_HOP + i]!;
+        im[i] = 0;
+      }
+      fft(re, im);
+      for (let b = 0; b < VOCAL_BINS; b++) {
+        input[(2 * c * VOCAL_BINS + b) * STEM_FRAMES + f] = re[b]! * norm;
+        input[((2 * c + 1) * VOCAL_BINS + b) * STEM_FRAMES + f] = im[b]! * norm;
+      }
+    }
+  });
+  let sum = 0;
+  for (const v of input) sum += v;
+  const mean = sum / input.length;
+  let squares = 0;
+  for (const v of input) squares += (v - mean) ** 2;
+  const std = Math.sqrt(squares / (input.length - 1));
+  const scale = 1 / (1e-5 + std);
+  for (let i = 0; i < input.length; i++) input[i] = (input[i]! - mean) * scale;
+
+  const out = await s.run({ [s.inputNames[0]!]: new ort.Tensor('float32', input, [1, 4, VOCAL_BINS, STEM_FRAMES]) });
+  // [1, stem, (re, im) per channel, bin, frame], normalised as the input was.
+  const stems = out[s.outputNames[0]!]!.data as Float32Array;
+  const frames = Math.floor((left.length - 1) / VOCAL_HOP) + 1;
+  const values = new Uint8Array(2 * VOCAL_BINS * frames);
+  for (let c = 0; c < 2; c++) {
+    for (let b = 0; b < VOCAL_BINS; b++) {
+      for (let f = 0; f < frames; f++) {
+        let total = 0;
+        let vocal = 0;
+        for (let stem = 0; stem < 4; stem++) {
+          const r = stems[((stem * 4 + 2 * c) * VOCAL_BINS + b) * STEM_FRAMES + f]! * std + mean;
+          const i = stems[((stem * 4 + 2 * c + 1) * VOCAL_BINS + b) * STEM_FRAMES + f]! * std + mean;
+          const power = r * r + i * i;
+          total += power;
+          if (stem === STEM_VOCALS) vocal = power;
+        }
+        values[(c * VOCAL_BINS + b) * frames + f] = Math.round((total > 0 ? vocal / total : 0.25) * 255);
+      }
+    }
+  }
+  return { values, frames };
+}
+
 /** Dev: the raw model run over the first chunk of [pcm], for checking the front end against the phone. */
 export async function debugBeatLogits(pcm: Float32Array, level: 'disabled' | 'basic' | 'extended' | 'all' = 'all') {
   const spec = beatSpectrogram(pcm)!;

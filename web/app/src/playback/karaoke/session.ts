@@ -5,24 +5,37 @@
  * The track's audio is fetched and decoded on its own, as Automix's analysis does, then
  * sliced into model windows for the worker. The page keeps the playing track's samples
  * and masks and, from its last 40 s, the next one's, so it starts already cut.
+ *
+ * As on the phone (TrackMasks.kt), the worker has one window at a time, always the one most
+ * wanted: the window under the playhead and the two after it, then the next track's start.
+ * One that has fallen behind starts from where the playhead will be once a window is done.
+ * The masks come from SCNet; a computer too slow for it to keep up switches, for good, to
+ * open-unmix, which is weaker but a fraction of the work.
  */
 import workletUrl from './karaoke.worklet.ts?worker&url';
 import { fetchTrackAudio } from '@/playback/automix/fetchAudio';
 import { karaokeRoute, usePlayer } from '@/state/player';
 import { LATENCY } from './dsp';
 import type { KaraokeMessage } from './karaoke.worklet';
-import type { MaskRequest, MaskResponse } from './karaoke.worker';
+import type { MaskModel, MaskRequest, MaskResponse } from './karaoke.worker';
 import { MODEL_RATE, type MaskWindow, neededWindows, STEP_SEC, WINDOW_SAMPLES } from './masks';
 import { useKaraoke } from './store';
 
 const TICK_MS = 250;
 const NEXT_FROM_END_SEC = 40;
+/** Windows ahead of the playhead kept in hand, the one under it included. */
+const AHEAD = 3;
+/** SCNet is too slow here once this many windows in a row take longer than this share of their step. */
+const SLOW_WINDOWS = 2;
+const SLOW_SHARE = 0.8;
+const MODEL_KEY = 'avyra:karaoke-model';
 
 interface TrackAudio {
   id: string;
   samples: Promise<{ left: Float32Array; right: Float32Array } | null>;
   windows: Map<number, MaskWindow>;
-  asked: Set<number>;
+  /** The first window past the track's end, once one was asked for. */
+  end: number;
   failed: boolean;
 }
 
@@ -39,6 +52,11 @@ export function startKaraoke(): () => void {
   const aborts = new AbortController();
   const worker = new Worker(new URL('./karaoke.worker.ts', import.meta.url), { type: 'module' });
   let current = '';
+  let model: MaskModel = localStorage.getItem(MODEL_KEY) === 'vocals' ? 'vocals' : 'stems';
+  let slowWindows = 0;
+  let busy = false;
+  /** How long the last window took, so one that has fallen behind can aim past it. */
+  let lastSec = 0;
 
   const post = (m: KaraokeMessage, transfer: Transferable[] = []) => node?.port.postMessage(m, transfer);
   const fail = () => useKaraoke.setState({ status: 'failed' });
@@ -46,7 +64,7 @@ export function startKaraoke(): () => void {
   function load(id: string): TrackAudio {
     let track = tracks.get(id);
     if (track) return track;
-    const created: TrackAudio = { id, windows: new Map(), asked: new Set(), failed: false, samples: Promise.resolve(null) };
+    const created: TrackAudio = { id, windows: new Map(), end: Infinity, failed: false, samples: Promise.resolve(null) };
     created.samples = fetchTrackAudio(id, aborts.signal)
       .then(({ bytes }) => new OfflineAudioContext(2, 1, MODEL_RATE).decodeAudioData(bytes))
       .then((buffer) => ({
@@ -62,31 +80,82 @@ export function startKaraoke(): () => void {
     return created;
   }
 
-  async function ask(track: TrackAudio, index: number) {
-    if (track.asked.has(index)) return;
-    track.asked.add(index);
+  /** The window the worker should do next, or null when every wanted one is in hand. */
+  function wanted(): { track: TrackAudio; index: number } | null {
+    if (!current) return null;
+    const track = load(current);
+    if (track.failed) return null;
+    const sec = route?.audio.currentTime ?? 0;
+    let [first] = neededWindows(sec);
+    if (!track.windows.has(first)) [first] = neededWindows(sec + lastSec);
+    for (let k = first; k < first + AHEAD && k < track.end; k++) if (!track.windows.has(k)) return { track, index: k };
+    const { queue, index } = usePlayer.getState();
+    const next = queue[index + 1]?.track.videoId;
+    const duration = route?.audio.duration ?? NaN;
+    if (next && next !== current && Number.isFinite(duration) && duration - sec < NEXT_FROM_END_SEC) {
+      const upcoming = load(next);
+      for (let k = 0; k < 2 && k < upcoming.end && !upcoming.failed; k++) {
+        if (!upcoming.windows.has(k)) return { track: upcoming, index: k };
+      }
+    }
+    return null;
+  }
+
+  async function pump() {
+    if (busy || stopped) return;
+    const next = wanted();
+    if (!next) return;
+    busy = true;
+    const { track, index } = next;
     const samples = await track.samples;
-    if (!samples || stopped) return;
+    if (stopped) return;
     const from = Math.round(index * STEP_SEC * MODEL_RATE);
-    if (from >= samples.left.length) return;
+    if (!samples || from >= samples.left.length) {
+      if (samples) track.end = index;
+      busy = false;
+      return void pump();
+    }
     const left = samples.left.slice(from, from + WINDOW_SAMPLES);
     const right = samples.right.slice(from, from + WINDOW_SAMPLES);
-    worker.postMessage({ id: track.id, index, left, right } satisfies MaskRequest, [left.buffer, right.buffer]);
+    worker.postMessage({ id: track.id, index, model, left, right } satisfies MaskRequest, [left.buffer, right.buffer]);
   }
 
   worker.onmessage = (e: MessageEvent<MaskResponse>) => {
+    busy = false;
     const m = e.data;
     const track = tracks.get(m.id);
-    if (!track) return;
     if ('error' in m) {
-      console.warn('[karaoke] mask failed', m.id, m.index, m.error);
-      track.failed = true;
-      return;
+      console.warn('[karaoke] mask failed', m.id, m.index, m.model, m.error);
+      // SCNet that won't run here (no memory for it, say): open-unmix for this visit.
+      if (m.model === 'stems') useVocalsModel(false);
+      else if (track) track.failed = true;
+      return void pump();
     }
-    const window: MaskWindow = { start: m.index * STEP_SEC, values: m.values, frames: m.frames };
-    track.windows.set(m.index, window);
-    if (m.id === current) post({ type: 'window', id: m.id, index: m.index, ...window });
+    if (m.model === 'stems') {
+      slowWindows = m.ms > STEP_SEC * 1000 * SLOW_SHARE ? slowWindows + 1 : 0;
+      if (slowWindows >= SLOW_WINDOWS) useVocalsModel(true);
+    }
+    lastSec = m.ms / 1000;
+    if (track) {
+      const window: MaskWindow = { start: m.index * STEP_SEC, values: m.values, frames: m.frames };
+      track.windows.set(m.index, window);
+      if (m.id === current) post({ type: 'window', id: m.id, index: m.index, ...window });
+    }
+    void pump();
   };
+
+  // The worker itself gone (an abort in the runtime): nothing more will come from it.
+  worker.onerror = (e) => {
+    console.warn('[karaoke] worker died', e.message);
+    if (current) load(current).failed = true;
+  };
+
+  function useVocalsModel(forGood: boolean) {
+    if (model === 'vocals') return;
+    console.warn(`[karaoke] SCNet ${forGood ? 'is too slow' : 'failed'} here; using open-unmix`);
+    model = 'vocals';
+    if (forGood) localStorage.setItem(MODEL_KEY, model);
+  }
 
   function anchor() {
     const audio = route?.audio;
@@ -143,17 +212,9 @@ export function startKaraoke(): () => void {
       for (const held of tracks.keys()) if (held !== id && held !== queue[index + 1]?.track.videoId) tracks.delete(held);
     }
     const track = load(id);
-    const sec = route?.audio.currentTime ?? 0;
-    const [first, second] = neededWindows(sec);
+    const [first] = neededWindows(route?.audio.currentTime ?? 0);
     for (const k of track.windows.keys()) if (k < first) track.windows.delete(k);
-    void ask(track, first).then(() => ask(track, second));
-
-    const next = queue[index + 1]?.track.videoId;
-    const duration = route?.audio.duration ?? NaN;
-    if (next && next !== id && Number.isFinite(duration) && duration - sec < NEXT_FROM_END_SEC) {
-      const upcoming = load(next);
-      void ask(upcoming, 0).then(() => ask(upcoming, 1));
-    }
+    void pump();
     useKaraoke.setState({
       status: track.failed ? 'failed' : track.windows.has(first) ? 'singing' : 'preparing',
     });

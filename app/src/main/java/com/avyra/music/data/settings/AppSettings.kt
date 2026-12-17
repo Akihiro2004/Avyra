@@ -1328,7 +1328,7 @@ object AppSettings {
         surroundLevel.value = prefs.getInt(KEY_SURROUND_LEVEL, DEFAULT_SURROUND_LEVEL).coerceIn(1, SOUND_MAX)
         playbackSpeed.value = prefs.getFloat(KEY_SPEED, 1.0f)
         karaokeMix.value = com.avyra.music.ui.player.KaraokeMix(
-            vocals = prefs.getFloat(KEY_KARAOKE_LEVEL, 0.2f).coerceIn(0f, 1f),
+            vocals = prefs.getFloat(KEY_KARAOKE_LEVEL, 0f).coerceIn(0f, 1f),
             drums = prefs.getFloat(KEY_KARAOKE_DRUMS, 1f).coerceIn(0f, 1f),
             bass = prefs.getFloat(KEY_KARAOKE_BASS, 1f).coerceIn(0f, 1f),
             other = prefs.getFloat(KEY_KARAOKE_OTHER, 1f).coerceIn(0f, 1f),

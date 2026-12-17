@@ -2,6 +2,29 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.15
+
+Karaoke works on phones now, and takes the vocals out much more cleanly.
+
+### Fixed
+
+- **Karaoke on phones.** Turning Karaoke on said "Karaoke couldn’t read this song" for every song: the app shipped without part of what the vocal model needs to run. It runs now. The first time, Karaoke downloads its model (about 27 MB) once.
+
+### Changed
+
+- **Cleaner karaoke on Windows and Mac.** Karaoke on the computer now uses the same stem model as the phone, which takes far more of the singer out than the old one. On a computer too slow for it to keep up, Avyra notices within a few seconds and switches to the old, lighter model for good, so the song never stutters.
+- **The vocal starts fully out.** Karaoke used to leave 20% of the original vocal in. It now starts at 0%; drag the vocal slider up for a guide voice. If you already moved the slider, your setting stays.
+- **Karaoke for any song with lyrics.** On Windows and Mac the mic appeared only for lyrics timed word by word. It now appears for any song with lyrics, timed or not, as on the phone.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.15.exe`. Avyra 1.1.14 for Windows updates itself from Settings → Updates.
+- **Mac:** `Avyra-Setup-1.1.15-mac-arm64.dmg` (Apple silicon) or `Avyra-Setup-1.1.15-mac-x64.dmg` (Intel). They're added to the release a few minutes after it's published. Avyra isn't signed with an Apple Developer ID yet, so the first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.15-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.14
 
 A smoother update on Windows, and a tidier player bar.

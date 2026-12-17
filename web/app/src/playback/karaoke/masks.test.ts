@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { BINS } from './dsp';
-import { EDGE_SEC, MaskStore, type MaskWindow, neededWindows, STEP_SEC } from './masks';
+import { BINS, HOP } from './dsp';
+import { EDGE_SEC, MaskStore, type MaskWindow, MODEL_RATE, neededWindows, STEP_SEC, WINDOW_SAMPLES } from './masks';
 
-// The same cases as TrackMasksTest.kt.
-const FRAMES = 960;
+// The same cases as TrackMasksTest.kt: SCNet's segments, the phone's and the desktop's.
+const FRAMES = 336;
 const window = (index: number, value = index + 1, start = index * STEP_SEC): MaskWindow => ({
   start,
   values: new Uint8Array(2 * BINS * FRAMES).fill(value),
@@ -18,7 +18,7 @@ function answer(store: MaskStore, sec: number, rate = 44100): number | null {
 describe('masks', () => {
   it('needs the window under the playhead and the next, the earlier one just past a step', () => {
     expect(neededWindows(5)).toEqual([0, 1]);
-    expect(neededWindows(25)).toEqual([1, 2]);
+    expect(neededWindows(10)).toEqual([1, 2]);
     expect(neededWindows(STEP_SEC + EDGE_SEC / 2)).toEqual([0, 1]);
   });
 
@@ -29,16 +29,22 @@ describe('masks', () => {
     expect(answer(store, 5)).toBe(1);
     expect(answer(store, STEP_SEC + EDGE_SEC - 0.1)).toBe(1);
     expect(answer(store, STEP_SEC + EDGE_SEC + 0.1)).toBe(2);
-    expect(answer(store, 50)).toBeNull();
+    expect(answer(store, 2 * STEP_SEC + 1)).toBeNull();
   });
 
   it('lets go of windows behind the playhead', () => {
     const store = new MaskStore();
     [0, 1, 2].forEach((k) => store.add(k, window(k)));
-    store.dropBefore(45);
+    store.dropBefore(2 * STEP_SEC + 1);
     expect(store.has(0)).toBe(false);
     expect(store.has(1)).toBe(false);
-    expect(answer(store, 45)).toBe(3);
+    expect(answer(store, 2 * STEP_SEC + 1)).toBe(3);
+  });
+
+  it('steps by less than a segment, so the windows overlap', () => {
+    // A frame reads the earlier window until EDGE_SEC in, and no window past EDGE_SEC from its end.
+    expect(WINDOW_SAMPLES / MODEL_RATE - STEP_SEC).toBeGreaterThanOrEqual(2 * EDGE_SEC - 1e-9);
+    expect(Math.floor((WINDOW_SAMPLES - 1) / HOP) + 1).toBe(FRAMES);
   });
 
   it('follows a window start and maps bins across sample rates', () => {

@@ -30,7 +30,6 @@ import { sourceById, type LyricsSourceId } from '@/lyrics/sources';
 import { relookupLyrics, useLyrics, useLyricsUi } from '@/lyrics/useLyrics';
 import { openLyricsEditor } from '@/state/lyricsEditor';
 import { useIsDarkTheme } from '@/lib/usePageTint';
-import { isWordSynced } from '@/lyrics/model';
 import { parseTtml } from '@/lyrics/parse';
 import { setKaraokeSingable, useKaraoke } from '@/playback/karaoke/store';
 import { getAudio, getAudioOutputDelaySec, getPlayhead, isRemote, usePlayer } from '@/state/player';
@@ -924,10 +923,10 @@ export function LyricsPanel({
       (lyrics.isFetching && !displayResult) ||
       (Boolean(displayResult) && !fontReady));
   const full = variant === 'full';
-  // Karaoke is offered, and cuts, only where the playing song's lyrics are timed word by
-  // word: not the previous song's, held on screen while this one loads.
+  // Karaoke is offered, and cuts, wherever the playing song has lyrics, timed or not: the
+  // split comes from the audio. Not the previous song's, held on screen while this one loads.
   const singable = useMemo(
-    () => !holdingPrevious && !!lyrics.data && parseTtml(lyrics.data.ttml).some(isWordSynced),
+    () => !holdingPrevious && !!lyrics.data && parseTtml(lyrics.data.ttml).length > 0,
     [holdingPrevious, lyrics.data],
   );
   useEffect(() => setKaraokeSingable(singable ? videoId : null), [singable, videoId]);

@@ -5,8 +5,8 @@ import { rangeLook } from './VolumeControl';
 
 /**
  * Karaoke in the lyrics panel, after Apple Music's Sing (SPEC.md): a microphone that turns
- * it on, and while it is on a slider for how much of the original vocal stays. Offered only
- * for lyrics timed word by word.
+ * it on, and while it is on a slider for how much of the original vocal stays. Offered for
+ * any song with lyrics, timed or not.
  */
 export function KaraokeControl({ singable }: { singable: boolean }) {
   const on = useKaraoke((s) => s.on);
