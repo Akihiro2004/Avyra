@@ -162,7 +162,9 @@ function isPartyRequest(request: RequestContext): boolean {
   }
 }
 
-const LYRIC_HOSTS = new Set<string>(LYRIC_ORIGINS);
+// The lyric providers, and Google Translate for the lyrics' romanization and translation
+// (am-lyrics asks it from the page; it sends no CORS headers, so every line failed and was retried).
+const LYRIC_HOSTS = new Set<string>([...LYRIC_ORIGINS, 'https://translate.googleapis.com']);
 
 /**
  * The page asking a lyric provider directly. Some answer only the origins they

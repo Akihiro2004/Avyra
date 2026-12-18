@@ -172,7 +172,10 @@ function buildTray(getWindow: () => BrowserWindow | null, create: () => void): T
   ipcMain.handle('avyra-tray:get-state', (event) => (isPopup(event) ? state() : null));
   ipcMain.on('avyra-tray:resize', (event, height: unknown) => {
     if (!isPopup(event) || typeof height !== 'number' || !Number.isFinite(height)) return;
-    popupHeight = Math.max(120, Math.min(480, Math.round(height)));
+    const next = Math.max(120, Math.min(480, Math.round(height)));
+    // Every state push reports the height; moving a shown see-through window blinks it on Windows.
+    if (next === popupHeight) return;
+    popupHeight = next;
     if (popup?.isVisible()) place();
     else popup?.setSize(POPUP_WIDTH, popupHeight);
   });
@@ -215,7 +218,9 @@ function buildTray(getWindow: () => BrowserWindow | null, create: () => void): T
     const cursor = screen.getCursorScreenPoint();
     const bounds = icon.getBounds();
     const area = screen.getDisplayNearestPoint(bounds.width > 0 ? { x: bounds.x, y: bounds.y } : cursor).workArea;
-    popup.setBounds(popupBounds(bounds, cursor, area, POPUP_WIDTH, popupHeight));
+    const next = popupBounds(bounds, cursor, area, POPUP_WIDTH, popupHeight);
+    const now = popup.getBounds();
+    if (next.x !== now.x || next.y !== now.y || next.width !== now.width || next.height !== now.height) popup.setBounds(next);
   };
   const togglePopup = () => {
     const p = ensurePopup();
