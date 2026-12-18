@@ -1,87 +1,91 @@
 package com.avyra.music.ui.player
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicExternalOn
-import androidx.compose.material.icons.rounded.Piano
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathBuilder
-import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avyra.music.R
 import com.avyra.music.data.lyrics.LyricLine
+import com.avyra.music.ui.haptics.Haptic
+import com.avyra.music.ui.haptics.rememberHaptics
 import kotlinx.coroutines.delay
-import androidx.compose.ui.res.stringResource
-import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
-/**
- * The lyrics view's buttons, one side at a time. With Karaoke off in Settings it is the
- * layout from before Karaoke: romanization on the left, translation on the right. With it
- * on, the two that change how the words read share the left and the mic has the right.
- */
+/** The lyrics view's buttons, one side at a time: romanization on the left, translation on the right. */
 @Composable
 internal fun LyricsToggles(
     translation: LyricsTranslationUi,
     lyrics: List<LyricLine>?,
-    karaoke: Boolean,
     left: Boolean,
     enabled: Boolean = true,
-    onKaraokeTouch: () -> Unit = {},
 ) {
     val hasLyrics = enabled && !lyrics.isNullOrEmpty()
-    val translate = @Composable {
+    if (left) {
+        RomanizationToggleButton(
+            state = translation.romanizationState,
+            showingRomanization = translation.showingRomanization,
+            enabled = hasLyrics,
+            onClick = translation.toggleRomanization,
+        )
+    } else {
         TranslationToggleButton(
             state = translation.translationState,
             showingTranslation = translation.showingTranslation,
@@ -89,293 +93,293 @@ internal fun LyricsToggles(
             onClick = translation.toggleTranslation,
         )
     }
-    when {
-        left -> Row(verticalAlignment = Alignment.Top) {
-            RomanizationToggleButton(
-                state = translation.romanizationState,
-                showingRomanization = translation.showingRomanization,
-                enabled = hasLyrics,
-                onClick = translation.toggleRomanization,
-            )
-            if (karaoke) {
-                Spacer(Modifier.width(8.dp))
-                translate()
-            }
-        }
-        karaoke -> KaraokeControl(enabled = enabled, onTouch = onKaraokeTouch)
-        else -> translate()
+}
+
+/** What the Karaoke segment and its caption show, worked out once from the settings. */
+private enum class KaraokeLook { Off, Preparing, Singing, Problem }
+
+@Composable
+private fun karaokeLook(): KaraokeLook {
+    val on by PlayerSettings.karaokeEnabled.collectAsStateWithLifecycle()
+    val status by PlayerSettings.karaokeStatus.collectAsStateWithLifecycle()
+    return when {
+        !on -> KaraokeLook.Off
+        status == KaraokeStatus.Singing -> KaraokeLook.Singing
+        status == KaraokeStatus.NotOnThisOutput || status == KaraokeStatus.Failed -> KaraokeLook.Problem
+        // Off is the flow's value for the moment before the service first answers.
+        else -> KaraokeLook.Preparing
     }
 }
 
 /**
- * Karaoke's mic. Tapping it turns Karaoke on and off; while it is on, a column of four
- * discs (vocals, drums, bass, instruments) stands over it on the right, each with its own
- * slider to its left, and tapping a disc mutes that part or brings it back. Offered for
- * every song, timed lyrics or not: the split comes from the audio. What stops it cutting
- * (this output, a song it couldn't read, a phone too slow for it) is said over the column. [onTouch] hears every tap and slide, so the controls around it
- * don't time out while it is being set.
+ * Bumped by a tap on a phone too slow for Karaoke, so the caption under the pill says why
+ * nothing happened and the mic shakes its head.
+ */
+private var tooSlowTaps by mutableIntStateOf(0)
+
+/**
+ * Karaoke's segment in the output pill: one tap takes the vocals out, another brings them
+ * back. It stays on from song to song until it is tapped off.
+ *
+ * Getting ready (the model, or this part of the song) is a ring running round the mic while
+ * it breathes; the moment the vocals go, it pops and a ring ripples out of it. Something it
+ * can't do (this output, a song it couldn't read, this phone) shakes it, and the caption
+ * under the pill ([KaraokeCaption]) says what.
  */
 @Composable
-internal fun KaraokeControl(enabled: Boolean = true, onTouch: () -> Unit = {}) {
-    val settings = PlayerSettings
-    val on by settings.karaokeEnabled.collectAsStateWithLifecycle()
-    val status by settings.karaokeStatus.collectAsStateWithLifecycle()
-    val unsupported by settings.karaokeUnsupported.collectAsStateWithLifecycle()
+internal fun KaraokeSegment(width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) {
+    val look = karaokeLook()
+    val unsupported by PlayerSettings.karaokeUnsupported.collectAsStateWithLifecycle()
     val chrome = LocalPlayerChrome.current
-    // Why a tap on a phone too slow for it did nothing, said for a few seconds.
-    var explaining by remember { mutableStateOf(false) }
-    LaunchedEffect(explaining) {
-        if (explaining) {
-            delay(EXPLAIN_MS)
-            explaining = false
+    val haptics = rememberHaptics()
+    val scope = rememberCoroutineScope()
+
+    val scale = remember { Animatable(1f) }
+    val shake = remember { Animatable(0f) }
+    val ripple = remember { Animatable(1f) }
+    val pop: suspend () -> Unit = {
+        scale.snapTo(0.82f)
+        scale.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = Spring.StiffnessMediumLow))
+    }
+    val shakeHead: suspend () -> Unit = {
+        shake.snapTo(0f)
+        shake.animateTo(0f, keyframes {
+            durationMillis = 420
+            -7f at 60
+            6f at 140
+            -4f at 220
+            2f at 300
+        })
+    }
+    // Each change of state gets its own beat: the pop and ripple when the vocals go,
+    // a shake when it can't.
+    LaunchedEffect(look) {
+        when (look) {
+            KaraokeLook.Singing -> {
+                haptics.play(Haptic.Tap)
+                launch { pop() }
+                ripple.snapTo(0f)
+                ripple.animateTo(1f, tween(700))
+            }
+            KaraokeLook.Problem -> shakeHead()
+            else -> Unit
         }
     }
+    LaunchedEffect(tooSlowTaps) { if (tooSlowTaps > 0) shakeHead() }
 
-    val preparing = on && status == KaraokeStatus.Preparing
-    val discAlpha by animateFloatAsState(if (on) 0.34f else 0.18f, label = "karaokeDisc")
+    val lit = look != KaraokeLook.Off
+    val fill by animateFloatAsState(if (lit) 0.14f else 0f, tween(260), label = "karaokeFill")
+    val loading = look == KaraokeLook.Preparing
+    val spin = rememberInfiniteTransition(label = "karaokeSpin")
+    val angle by spin.animateFloat(
+        0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "karaokeAngle",
+    )
+    val sweep by spin.animateFloat(
+        40f, 200f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "karaokeSweep",
+    )
+    val breath by spin.animateFloat(
+        0.5f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "karaokeBreath",
+    )
+    val ringAlpha by animateFloatAsState(if (loading) 1f else 0f, tween(240), label = "karaokeRing")
+
     val tint = when {
-        !enabled || unsupported -> chromeWhite(0.42f)
-        on && status != KaraokeStatus.Singing && !preparing -> chromeWhite(0.42f)
-        on -> Color.White.copy(alpha = if (chrome) CHROME_FULL_ALPHA else 1f)
-        else -> chromeWhite(0.78f)
+        look == KaraokeLook.Problem || (unsupported && !lit) -> chromeWhite(0.42f)
+        !lit && chrome -> brightRowInk()
+        !lit -> chromeWhite(0.75f)
+        chrome -> Color.White.copy(alpha = CHROME_FULL_ALPHA)
+        else -> Color.White
     }
-    val description = when {
-        !on -> stringResource(R.string.karaoke_start)
-        preparing -> stringResource(R.string.karaoke_preparing)
-        else -> stringResource(R.string.karaoke_stop)
-    }
-    val note = when {
-        unsupported -> stringResource(R.string.karaoke_device_too_slow).takeIf { explaining }
-        !on -> null
-        status == KaraokeStatus.NotOnThisOutput -> stringResource(R.string.karaoke_not_on_output)
-        status == KaraokeStatus.Failed -> stringResource(R.string.karaoke_failed)
-        preparing -> stringResource(R.string.karaoke_preparing)
+    val description = stringResource(if (lit) R.string.karaoke_stop else R.string.karaoke_start)
+    val state = when (look) {
+        KaraokeLook.Preparing -> stringResource(R.string.karaoke_preparing)
+        KaraokeLook.Singing -> stringResource(R.string.karaoke_vocals_off)
         else -> null
     }
     Box(
         modifier = Modifier
-            .size(DISC)
-            .clip(CircleShape)
-            .additiveChrome(chrome)
-            .background(Color.White.copy(alpha = discAlpha))
+            .width(width)
+            .height(height)
+            .background(Color.White.copy(alpha = fill))
             .clickable(
-                enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = {
-                    onTouch()
-                    if (unsupported) explaining = true else settings.setKaraokeEnabled(!on)
-                },
-            )
-            .semantics { contentDescription = description },
+                role = Role.Switch,
+            ) {
+                haptics.play(Haptic.Tap)
+                if (unsupported && !lit) {
+                    tooSlowTaps++
+                } else {
+                    PlayerSettings.setKaraokeEnabled(!lit)
+                    if (lit) scope.launch { pop() }
+                }
+            }
+            .semantics {
+                contentDescription = description
+                if (state != null) stateDescription = state
+            },
         contentAlignment = Alignment.Center,
     ) {
-        if (preparing) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = tint, strokeWidth = 1.7.dp)
-        } else {
-            Icon(Icons.Rounded.MicExternalOn, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
-        }
-        // In a popup rather than laid out: the column stands over the lyrics, outside the
-        // mic's own slot, and has to take touches there.
-        val shown = remember { MutableTransitionState(false) }
-        shown.targetState = enabled && (on || note != null)
-        if (shown.currentState || shown.targetState) {
-            Popup(
-                popupPositionProvider = remember { AboveAnchor() },
-                properties = PopupProperties(focusable = false, clippingEnabled = false),
-            ) {
-                AnimatedVisibility(visibleState = shown, enter = fadeIn(), exit = fadeOut()) {
-                    StemColumn(stems = on && !unsupported, note = note, onTouch = onTouch)
-                }
+        val ringColor = Color.White
+        Canvas(Modifier.size(34.dp)) {
+            val stroke = 2.dp.toPx()
+            val inset = stroke / 2
+            if (ringAlpha > 0f) {
+                drawArc(
+                    color = ringColor.copy(alpha = 0.18f * ringAlpha),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    style = Stroke(stroke),
+                )
+                drawArc(
+                    color = ringColor.copy(alpha = 0.95f * ringAlpha),
+                    startAngle = angle - 90f,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+            }
+            // The ripple when the vocals go: a ring leaving the mic and fading as it grows.
+            val r = ripple.value
+            if (r < 1f) {
+                drawCircle(
+                    color = ringColor.copy(alpha = 0.55f * (1f - r)),
+                    radius = size.minDimension / 2 * (0.6f + 0.9f * r),
+                    style = Stroke(1.5.dp.toPx()),
+                )
             }
         }
-    }
-}
-
-/** The four discs with their sliders, and any note, right-aligned over the mic. */
-@Composable
-private fun StemColumn(stems: Boolean, note: String?, onTouch: () -> Unit) {
-    val settings = PlayerSettings
-    val saved by settings.karaokeMix.collectAsStateWithLifecycle()
-    Column(
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (note != null) {
-            Text(
-                note,
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(max = 240.dp),
-            )
-        }
-        if (stems) {
-            for (stem in KaraokeStem.entries) {
-                StemRow(stem, saved[stem]) {
-                    onTouch()
-                    settings.setKaraokeLevel(stem, it)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StemRow(stem: KaraokeStem, saved: Float, onChange: (Float) -> Unit) {
-    var level by remember { mutableFloatStateOf(saved) }
-    LaunchedEffect(saved) { level = saved }
-    // A muted part's disc brings back the level it had, not full volume.
-    var beforeMute by remember { mutableFloatStateOf(1f) }
-    val label = stringResource(stem.label)
-    val set = { value: Float ->
-        level = value.coerceIn(0f, 1f)
-        onChange(level)
-    }
-    val muted = level <= 0.001f
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        ThinSlider(
-            value = level,
-            onValueChange = set,
-            idleHeight = 6.dp,
-            activeHeight = 10.dp,
+        Icon(
+            imageVector = MicVocalIcon,
+            contentDescription = null,
+            tint = tint,
             modifier = Modifier
-                .width(SLIDER)
-                .padding(end = 10.dp)
-                .semantics {
-                    contentDescription = label
-                    stateDescription = "${(level * 100).roundToInt()}%"
-                    progressBarRangeInfo = ProgressBarRangeInfo(level, 0f..1f)
-                    setProgress { set(it); true }
+                .size(if (loading) 17.dp else 22.dp)
+                .graphicsLayer {
+                    scaleX = scale.value
+                    scaleY = scale.value
+                    translationX = shake.value.dp.toPx()
+                    alpha = if (loading) breath else 1f
                 },
         )
-        Box(
-            modifier = Modifier
-                .size(DISC)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = if (muted) 0.12f else 0.26f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {
-                        if (muted) {
-                            set(beforeMute.takeIf { it > 0.001f } ?: 1f)
-                        } else {
-                            beforeMute = level
-                            set(0f)
-                        }
-                    },
-                )
-                .semantics { contentDescription = label },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                stem.icon,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = if (muted) 0.45f else 1f),
-                modifier = Modifier.size(19.dp),
-            )
-        }
-    }
-}
-
-private val KaraokeStem.label: Int
-    get() = when (this) {
-        KaraokeStem.Vocals -> R.string.karaoke_stem_vocals
-        KaraokeStem.Drums -> R.string.karaoke_stem_drums
-        KaraokeStem.Bass -> R.string.karaoke_stem_bass
-        KaraokeStem.Other -> R.string.karaoke_stem_other
-    }
-
-private val KaraokeStem.icon: ImageVector
-    get() = when (this) {
-        KaraokeStem.Vocals -> Icons.Rounded.Mic
-        KaraokeStem.Drums -> DrumIcon
-        KaraokeStem.Bass -> BassIcon
-        KaraokeStem.Other -> Icons.Rounded.Piano
-    }
-
-/** A snare drum with two sticks over it, drawn in line: Material has no drum. */
-private val DrumIcon: ImageVector by lazy {
-    lineIcon("KaraokeDrum") {
-        // Sticks.
-        moveTo(6f, 3f); lineTo(10.5f, 8.2f)
-        moveTo(18f, 3f); lineTo(13.5f, 8.2f)
-        // Top skin.
-        moveTo(4f, 11f)
-        arcTo(8f, 2.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 20f, 11f)
-        arcTo(8f, 2.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 4f, 11f)
-        // Shell and its lower rim.
-        moveTo(4f, 11f); lineTo(4f, 17f)
-        arcTo(8f, 2.8f, 0f, isMoreThanHalf = false, isPositiveArc = false, 20f, 17f)
-        lineTo(20f, 11f)
     }
 }
 
 /**
- * An electric bass: a small double-bump body with its two pickups cut out, a long neck and
- * a headstock with all four pegs on one side. Material has no instrument but the piano.
+ * The line under the pill, while Karaoke has something to say: getting ready, the vocals
+ * just gone, the vocals back, or why it can't. Otherwise [fallback], the output's own line.
  */
-private val BassIcon: ImageVector by lazy {
-    ImageVector.Builder("KaraokeBass", 24.dp, 24.dp, 24f, 24f)
-        .path(fill = SolidColor(Color.White), pathFillType = PathFillType.EvenOdd) {
-            // The body: the outline of two overlapping bouts.
-            moveTo(11.29f, 16.69f)
-            arcTo(4.1f, 4.1f, 0f, isMoreThanHalf = true, isPositiveArc = true, 7.51f, 12.91f)
-            arcTo(2.8f, 2.8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 11.29f, 16.69f)
-            close()
-            // The pickups, across the strings.
-            moveTo(6.48f, 14.89f); lineTo(9.31f, 17.72f); lineTo(9.90f, 17.13f); lineTo(7.07f, 14.30f); close()
-            moveTo(4.85f, 16.24f); lineTo(7.96f, 19.35f); lineTo(8.56f, 18.75f); lineTo(5.45f, 15.64f); close()
+@Composable
+internal fun KaraokeCaption(fallback: @Composable () -> Unit) {
+    val look = karaokeLook()
+    val status by PlayerSettings.karaokeStatus.collectAsStateWithLifecycle()
+    // Said for a moment and then handed back to the output: the vocals going, coming back,
+    // or a tap on a phone too slow for it.
+    var flash by remember { mutableStateOf<Int?>(null) }
+    var lastLook by remember { mutableStateOf(look) }
+    LaunchedEffect(look) {
+        val before = lastLook
+        lastLook = look
+        flash = when {
+            look == KaraokeLook.Singing && before != KaraokeLook.Singing -> R.string.karaoke_vocals_off
+            look == KaraokeLook.Off && before != KaraokeLook.Off -> R.string.karaoke_vocals_on
+            else -> null
         }
-        .path(stroke = SolidColor(Color.White), strokeLineWidth = 1.6f, strokeLineCap = StrokeCap.Round) {
-            moveTo(10f, 14.2f); lineTo(19f, 5.2f)
+        if (flash != null) {
+            delay(CAPTION_FLASH_MS)
+            flash = null
         }
-        .path(stroke = SolidColor(Color.White), strokeLineWidth = 2.4f, strokeLineCap = StrokeCap.Round) {
-            moveTo(18.9f, 5.3f); lineTo(21.3f, 2.9f)
+    }
+    LaunchedEffect(tooSlowTaps) {
+        if (tooSlowTaps > 0) {
+            flash = R.string.karaoke_setting_unsupported
+            delay(CAPTION_FLASH_MS + 1_500)
+            flash = null
         }
-        .path(fill = SolidColor(Color.White)) {
-            circle(20.24f, 6.44f, 0.5f)
-            circle(20.86f, 5.82f, 0.5f)
-            circle(21.48f, 5.2f, 0.5f)
-            circle(22.1f, 4.58f, 0.5f)
+    }
+    val line: Int? = flash ?: when (look) {
+        KaraokeLook.Preparing -> R.string.karaoke_preparing
+        KaraokeLook.Problem ->
+            if (status == KaraokeStatus.Failed) R.string.karaoke_failed else R.string.karaoke_not_on_output
+        else -> null
+    }
+    AnimatedContent(
+        targetState = line,
+        transitionSpec = {
+            (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 2 }) togetherWith
+                (fadeOut(tween(160)) + slideOutVertically(tween(200)) { -it / 2 })
+        },
+        contentAlignment = Alignment.Center,
+        label = "karaokeCaption",
+    ) { res ->
+        if (res == null) {
+            fallback()
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(0.8f),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (res == R.string.karaoke_preparing) {
+                    LoadingDots()
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(
+                    text = stringResource(res),
+                    // The output line's own size, on one line, so swapping them moves nothing.
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = chromeWhite(0.75f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        .build()
-}
-
-private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
-    moveTo(cx - r, cy)
-    arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = true, cx + r, cy)
-    arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = true, cx - r, cy)
-    close()
-}
-
-private fun lineIcon(name: String, draw: PathBuilder.() -> Unit): ImageVector =
-    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).path(
-        stroke = SolidColor(Color.White),
-        strokeLineWidth = 2f,
-        strokeLineCap = StrokeCap.Round,
-        strokeLineJoin = StrokeJoin.Round,
-        pathBuilder = draw,
-    ).build()
-
-/** Right-aligned with the mic and standing on it; below it where there is no room above. */
-private class AboveAnchor : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ): IntOffset {
-        val gap = (anchorBounds.height * 0.3f).roundToInt()
-        val x = (anchorBounds.right - popupContentSize.width)
-            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-        val above = anchorBounds.top - gap - popupContentSize.height
-        return IntOffset(x, if (above >= 0) above else anchorBounds.bottom + gap)
     }
 }
 
-private val DISC = 34.dp
-private val SLIDER = 132.dp
-private const val EXPLAIN_MS = 4_000L
+/** Three dots rising in turn: the caption's "still working on it". */
+@Composable
+private fun LoadingDots() {
+    val wave = rememberInfiniteTransition(label = "karaokeDots")
+    val t by wave.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "karaokeDotsT")
+    val color = chromeWhite(0.75f)
+    Canvas(Modifier.size(width = 16.dp, height = 7.dp)) {
+        val r = 1.6.dp.toPx()
+        for (i in 0 until 3) {
+            val phase = ((t - i * 0.18f) % 1f + 1f) % 1f
+            val lift = if (phase < 0.5f) kotlin.math.sin(phase * 2 * Math.PI).toFloat() else 0f
+            drawCircle(
+                color = color.copy(alpha = color.alpha * (0.45f + 0.55f * lift)),
+                radius = r,
+                center = Offset(r + i * (size.width - 2 * r) / 2, size.height / 2 + r - lift * 2.5.dp.toPx()),
+            )
+        }
+    }
+}
+
+private const val CAPTION_FLASH_MS = 2_200L
+
+/** Lucide's mic-vocal, the desktop app's Karaoke button, drawn the same way: 2-wide round strokes. */
+private val MicVocalIcon: ImageVector by lazy {
+    val builder = ImageVector.Builder("MicVocal", 24.dp, 24.dp, 24f, 24f)
+    listOf(
+        "m11 7.601-5.994 8.19a1 1 0 0 0 .1 1.298l.817.818a1 1 0 0 0 1.314.087L15.09 12",
+        "M16.5 21.174C15.5 20.5 14.372 20 13 20c-2.058 0-3.928 2.356-6 2s-2.775-3.369-1.5-4.5",
+        "M11 7a5 5 0 1 0 10 0a5 5 0 1 0 -10 0",
+    ).forEach {
+        builder.addPath(
+            pathData = addPathNodes(it),
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        )
+    }
+    builder.build()
+}

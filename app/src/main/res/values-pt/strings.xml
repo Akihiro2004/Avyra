@@ -1948,6 +1948,8 @@
     <string name="karaoke_start">Cantar junto: baixar a voz</string>
     <string name="karaoke_stop">Parar de cantar</string>
     <string name="karaoke_preparing">Preparando a voz</string>
+    <string name="karaoke_vocals_off">Voz desligada · cante junto</string>
+    <string name="karaoke_vocals_on">Voz de volta</string>
     <string name="karaoke_not_on_output">O karaokê não pode alterar o áudio nesta saída</string>
     <string name="karaoke_failed">O karaokê não conseguiu ler esta música</string>
     <string name="karaoke_stem_vocals">Vocais</string>

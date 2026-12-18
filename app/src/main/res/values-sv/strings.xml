@@ -1623,6 +1623,8 @@
     <string name="karaoke_start">Sjung med: sänk sången</string>
     <string name="karaoke_stop">Sluta sjunga med</string>
     <string name="karaoke_preparing">Förbereder sången</string>
+    <string name="karaoke_vocals_off">Sång av · sjung med</string>
+    <string name="karaoke_vocals_on">Sången är tillbaka</string>
     <string name="karaoke_not_on_output">Karaoke kan inte ändra ljudet på den här utgången</string>
     <string name="karaoke_failed">Karaoke kunde inte läsa den här låten</string>
     <string name="karaoke_stem_vocals">Sång</string>

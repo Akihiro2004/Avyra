@@ -1583,6 +1583,8 @@
     <string name="karaoke_start">هم‌خوانی: کم کردن صدای خواننده</string>
     <string name="karaoke_stop">توقف هم‌خوانی</string>
     <string name="karaoke_preparing">در حال آماده‌سازی صدای خواننده</string>
+    <string name="karaoke_vocals_off">صدای خواننده خاموش · همراه بخوانید</string>
+    <string name="karaoke_vocals_on">صدای خواننده برگشت</string>
     <string name="karaoke_not_on_output">کارائوکه نمی‌تواند صدا را در این خروجی تغییر دهد</string>
     <string name="karaoke_failed">کارائوکه نتوانست این آهنگ را پردازش کند</string>
     <string name="translating_lyrics_to">در حال ترجمه به %1$s…</string>

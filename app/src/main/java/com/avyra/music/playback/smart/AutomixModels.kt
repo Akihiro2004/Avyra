@@ -67,11 +67,8 @@ object AutomixModels {
     private val KARAOKE = listOf(STEMS)
     private val EVERY = AUTOMIX + KARAOKE
 
-    /** The models this phone has a use for: Karaoke's only once it is on in Settings, and only where it may run. */
-    private fun wanted(): List<Model> =
-        if (com.avyra.music.data.settings.AppSettings.karaokeFeature.value &&
-            com.avyra.music.playback.karaoke.KaraokeDevice.clean
-        ) EVERY else AUTOMIX
+    /** Automix's models. Karaoke fetches its own the first time it is switched on ([downloadKaraoke]). */
+    private fun wanted(): List<Model> = AUTOMIX
 
     /** The wanted models together, for the settings line that says what is being fetched. */
     val totalBytes: Long get() = wanted().sumOf { it.bytes }

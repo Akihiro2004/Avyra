@@ -119,3 +119,57 @@ export function enabledSources(): LyricsSourceId[] {
   const { order, disabled } = useLyricsSettings.getState();
   return order.filter((id) => !disabled.includes(id));
 }
+
+/**
+ * Romanization and translation, switched on from the lyrics' own buttons and
+ * kept across songs and launches, so a listener reading every song romanized
+ * doesn't switch it on again for each one. Its own key: a view choice, not
+ * part of the provider settings that are synced and backed up.
+ */
+interface LyricsAlternates {
+  romanization: boolean;
+  translation: boolean;
+  setRomanization: (on: boolean) => void;
+  setTranslation: (on: boolean) => void;
+}
+
+const ALTERNATES_KEY = 'avyra:lyrics-alternates';
+
+function loadAlternates(): Pick<LyricsAlternates, 'romanization' | 'translation'> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ALTERNATES_KEY) ?? '{}') as Partial<LyricsAlternates>;
+    return { romanization: saved.romanization === true, translation: saved.translation === true };
+  } catch {
+    return { romanization: false, translation: false };
+  }
+}
+
+export const useLyricsAlternates = create<LyricsAlternates>()((set, get) => {
+  const save = (change: Partial<Pick<LyricsAlternates, 'romanization' | 'translation'>>) => {
+    set(change);
+    const { romanization, translation } = get();
+    try {
+      localStorage.setItem(ALTERNATES_KEY, JSON.stringify({ romanization, translation }));
+    } catch {
+      // Storage full or blocked: the choice still holds for this session.
+    }
+  };
+  return {
+    ...loadAlternates(),
+    setRomanization: (romanization) => save({ romanization }),
+    setTranslation: (translation) => save({ translation }),
+  };
+});
+
+/**
+ * While romanization or translation is on, every lyric sheet gets its own
+ * am-lyrics rather than being handed to the one on screen. am-lyrics (shell/LyricsPanel.tsx) fetches
+ * them after a sheet loads and writes the answer onto whatever sheet it holds
+ * by then: handed the next song mid-request, it put the last song's
+ * translations (or, romanized, its whole sheet) on the new one. A fresh
+ * element per sheet leaves a late answer on one that is already gone. Off,
+ * the one element stays and sheets swap in place, as before.
+ */
+export function lyricsViewKey(ttml: string, romanization: boolean, translation: boolean): string {
+  return romanization || translation ? `${romanization ? 'r' : ''}${translation ? 't' : ''}:${ttml}` : 'lyrics';
+}

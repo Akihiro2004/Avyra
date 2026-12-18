@@ -1908,6 +1908,8 @@
     <string name="karaoke_start">Bernyanyi: kecilkan vokal</string>
     <string name="karaoke_stop">Berhenti bernyanyi</string>
     <string name="karaoke_preparing">Menyiapkan vokal</string>
+    <string name="karaoke_vocals_off">Vokal mati · ayo bernyanyi</string>
+    <string name="karaoke_vocals_on">Vokal kembali</string>
     <string name="karaoke_not_on_output">Karaoke tidak dapat mengubah audio di output ini</string>
     <string name="karaoke_failed">Karaoke tidak dapat membaca lagu ini</string>
     <string name="karaoke_stem_vocals">Vokal</string>

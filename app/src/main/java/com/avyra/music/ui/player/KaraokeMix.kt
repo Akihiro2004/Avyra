@@ -1,26 +1,9 @@
 package com.avyra.music.ui.player
 
-/** The four parts Karaoke splits a song into, each with its own slider. */
-enum class KaraokeStem { Vocals, Drums, Bass, Other }
-
-/** Karaoke's four levels, 1 as recorded and 0 gone; kept across launches. */
+/** Karaoke's four levels, 1 as recorded and 0 gone: the vocals out, the rest as recorded. */
 data class KaraokeMix(
     val vocals: Float = 0f,
     val drums: Float = 1f,
     val bass: Float = 1f,
     val other: Float = 1f,
-) {
-    operator fun get(stem: KaraokeStem): Float = when (stem) {
-        KaraokeStem.Vocals -> vocals
-        KaraokeStem.Drums -> drums
-        KaraokeStem.Bass -> bass
-        KaraokeStem.Other -> other
-    }
-
-    fun with(stem: KaraokeStem, level: Float): KaraokeMix = when (stem) {
-        KaraokeStem.Vocals -> copy(vocals = level)
-        KaraokeStem.Drums -> copy(drums = level)
-        KaraokeStem.Bass -> copy(bass = level)
-        KaraokeStem.Other -> copy(other = level)
-    }
-}
+)

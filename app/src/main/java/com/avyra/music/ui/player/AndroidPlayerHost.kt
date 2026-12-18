@@ -121,23 +121,21 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val spotifyCanvasAutoHide get() = AppSettings.effectiveSpotifyCanvasAutoHide
         override val syncedLyrics get() = AppSettings.syncedLyrics
         override val translationLanguage get() = AppSettings.translationLanguage
+        override val lyricsAlternate get() = AppSettings.lyricsAlternate
+        override fun setLyricsAlternate(value: String) = AppSettings.setLyricsAlternate(value)
         override val versionAlignmentInProgress get() = AppSettings.versionAlignmentInProgress
 
         override fun setLastPlayerScreen(value: LastPlayerScreen) = AppSettings.setLastPlayerScreen(value)
         override fun setLyricsOffsetMs(value: Int) = AppSettings.setLyricsOffsetMs(value)
         override fun setSongLyricsOffsetMs(value: Int) = AppSettings.setSongLyricsOffsetMs(value)
-        override val karaokeFeature get() = AppSettings.karaokeFeature
         override val karaokeEnabled get() = AppSettings.karaokeEnabled
-        override val karaokeMix get() = AppSettings.karaokeMix
         override val karaokeStatus get() = AppSettings.karaokeStatus
         override val karaokeUnsupported get() = com.avyra.music.playback.karaoke.KaraokeDevice.unsupported
         override fun setKaraokeEnabled(on: Boolean) {
             // A phone that can't run it never switches it on; the button says why instead.
-            AppSettings.karaokeEnabled.value = on && AppSettings.karaokeFeature.value &&
+            AppSettings.karaokeEnabled.value = on &&
                 !com.avyra.music.playback.karaoke.KaraokeDevice.unsupported.value
         }
-        override fun setKaraokeLevel(stem: com.avyra.music.ui.player.KaraokeStem, value: Float) =
-            AppSettings.setKaraokeLevel(stem, value)
         override fun setMixViewOpen(open: Boolean) {
             AppSettings.mixViewOpen.value = open
         }

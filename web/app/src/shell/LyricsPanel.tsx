@@ -24,6 +24,8 @@ import {
   adjustedLyricsPositionMs,
   adjustedLyricsSeekTargetSec,
   enabledSources,
+  lyricsViewKey,
+  useLyricsAlternates,
   useLyricsSettings,
 } from '@/lyrics/settings';
 import { sourceById, type LyricsSourceId } from '@/lyrics/sources';
@@ -222,8 +224,11 @@ function LyricsView({
   const offsetRef = useRef(offsetMs);
   const offsetEpochRef = useRef(0);
   const [elReady, setElReady] = useState(false);
-  const [romanization, setRomanization] = useState(false);
-  const [translation, setTranslation] = useState(false);
+  // Kept across songs and launches (lyrics/settings.ts). Each am-lyrics starts
+  // from it; LyricsPanel gives a new one for every change of it (see
+  // lyricsViewKey), so a tap only has to change the choice.
+  const romanization = useLyricsAlternates((s) => s.romanization);
+  const translation = useLyricsAlternates((s) => s.translation);
   const isDarkTheme = useIsDarkTheme();
   // Keep light dark-text styling on the light frosted glass panel (`!isDarkTheme`) unless Canvas/fullscreen provides dark backing.
   const isLightPanel = !full && !hasCanvas && !darkSurface && !isDarkTheme;
@@ -245,6 +250,9 @@ function LyricsView({
     el.noBlur = noBlur;
     el.highlightColor = isLightPanel ? '#222225' : '#ffffff';
     el.fontFamily = LYRIC_FONT;
+    const alternates = useLyricsAlternates.getState();
+    el.showRomanization = alternates.romanization;
+    el.showTranslation = alternates.translation;
     el.className = 'block min-h-0 flex-1 overflow-hidden';
     el.toggleAttribute('data-full', full);
     el.toggleAttribute('data-light', isLightPanel);
@@ -469,20 +477,8 @@ function LyricsView({
     if (sec !== undefined && (!audio || audio.paused)) el.currentTime = adjustedLyricsPositionMs(Math.trunc(sec * 1000), offsetMs);
   }, [offsetMs, elReady]);
 
-  // The library toggles these on itself; read the property back after the call
-  // so the buttons stay in step with what the lyrics are actually showing.
-  const toggleRomanization = () => {
-    const el = element.current;
-    if (!el) return;
-    void el.toggleRomanization();
-    setRomanization(el.showRomanization);
-  };
-  const toggleTranslation = () => {
-    const el = element.current;
-    if (!el) return;
-    void el.toggleTranslation();
-    setTranslation(el.showTranslation);
-  };
+  const toggleRomanization = () => useLyricsAlternates.getState().setRomanization(!romanization);
+  const toggleTranslation = () => useLyricsAlternates.getState().setTranslation(!translation);
 
   // am-lyrics renders and scrolls itself; it only needs the space. Full screen fades it out at the top and bottom.
   return (
@@ -884,6 +880,8 @@ export function LyricsPanel({
   const ungranted = useUngranted();
   const canvas = useCanvas();
   const fontReady = useLyricFont();
+  const romanization = useLyricsAlternates((s) => s.romanization);
+  const translation = useLyricsAlternates((s) => s.translation);
   const [mountReady, setMountReady] = useState(deferMs === 0);
   useEffect(() => {
     if (mountReady) return;
@@ -975,6 +973,7 @@ export function LyricsPanel({
       ) : displayResult ? (
         mountReady ? (
           <LyricsView
+            key={lyricsViewKey(displayResult.ttml, romanization, translation)}
             ttml={displayResult.ttml}
             full={full}
             trackId={displayVideoId}

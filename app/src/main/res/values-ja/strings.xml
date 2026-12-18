@@ -1909,6 +1909,8 @@
     <string name="karaoke_start">一緒に歌う：ボーカルを小さくする</string>
     <string name="karaoke_stop">歌うのをやめる</string>
     <string name="karaoke_preparing">ボーカルを準備中</string>
+    <string name="karaoke_vocals_off">ボーカルオフ · 一緒に歌おう</string>
+    <string name="karaoke_vocals_on">ボーカルを戻しました</string>
     <string name="karaoke_not_on_output">この出力ではカラオケで音声を変更できません</string>
     <string name="karaoke_failed">カラオケでこの曲を読み込めませんでした</string>
     <string name="karaoke_stem_vocals">ボーカル</string>

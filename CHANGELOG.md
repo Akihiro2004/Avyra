@@ -2,6 +2,33 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.17
+
+Karaoke is one tap on the phone now, and it stays on from song to song.
+
+### Changed
+
+- **Karaoke in the player, no setup.** Karaoke no longer has to be switched on in Settings first. The phone player's output pill has a third button, the same microphone as on Windows and Mac. Tap it to take the vocals out, and tap it again to bring them back.
+- **Simpler Karaoke on the phone.** The vocals, drums, bass and instruments sliders are gone. Karaoke takes the vocals out and leaves everything else as recorded.
+- **You can see what Karaoke is doing.** While it gets a song ready, a ring spins around the microphone and the line under the pill says so. When the vocals go, the button pops. If Karaoke can't work on a song or an output, the button shakes and the line says why.
+- **Tapping the lyrics on a phone shows the controls.** On a phone, a tap anywhere on the lyrics brings the player controls back instead of jumping the song to that line. Use the seek bar to jump. In landscape, on TV and on Windows and Mac, tapping a line still jumps to it.
+- **A cleaner phone player.** The lyrics are a little smaller. The playback buttons are smaller and sit in one row with the lyrics and queue buttons. The volume slider is gone from the portrait player.
+- **Translation and romanization stay on.** Turning on lyrics translation or romanization keeps it on for the next songs, on the phone, Windows and Mac, until you turn it off.
+
+### Fixed
+
+- **Karaoke keeps going.** Karaoke used to switch itself off when the next song started. It now stays on and starts preparing the next song while the current one plays.
+- **The song menu opens from its button.** The ⋯ menu in the player now grows out of the button you tapped.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.17.exe`. Avyra 1.1.14 and later for Windows update themselves from Settings → Updates.
+- **Mac:** `Avyra-Setup-1.1.17-mac-arm64.dmg` (Apple silicon) or `Avyra-Setup-1.1.17-mac-x64.dmg` (Intel). They're added to the release a few minutes after it's published. Avyra isn't signed with an Apple Developer ID yet, so the first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.17-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.16
 
 Karaoke works on more phones, and skipping around a song no longer brings the singer back.

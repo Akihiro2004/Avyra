@@ -1938,6 +1938,8 @@
     <string name="karaoke_start">साथ गाएँ: आवाज़ धीमी करें</string>
     <string name="karaoke_stop">साथ गाना बंद करें</string>
     <string name="karaoke_preparing">आवाज़ तैयार की जा रही है</string>
+    <string name="karaoke_vocals_off">आवाज़ बंद · साथ गाएँ</string>
+    <string name="karaoke_vocals_on">आवाज़ फिर से चालू</string>
     <string name="karaoke_not_on_output">कराओके इस आउटपुट पर ऑडियो नहीं बदल सकता</string>
     <string name="karaoke_failed">कराओके यह गाना नहीं पढ़ सका</string>
     <string name="karaoke_stem_vocals">आवाज़</string>

@@ -1914,6 +1914,8 @@
     <string name="karaoke_start">ร้องตาม: ลดเสียงร้อง</string>
     <string name="karaoke_stop">หยุดร้องตาม</string>
     <string name="karaoke_preparing">กำลังเตรียมเสียงร้อง</string>
+    <string name="karaoke_vocals_off">ปิดเสียงร้อง · ร้องตามได้เลย</string>
+    <string name="karaoke_vocals_on">เปิดเสียงร้องอีกครั้ง</string>
     <string name="karaoke_not_on_output">คาราโอเกะเปลี่ยนเสียงบนเอาต์พุตนี้ไม่ได้</string>
     <string name="karaoke_failed">คาราโอเกะอ่านเพลงนี้ไม่ได้</string>
     <string name="karaoke_stem_vocals">เสียงร้อง</string>

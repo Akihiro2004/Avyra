@@ -529,12 +529,6 @@ object AppSettings {
     /** Karaoke is on. For this session only: it starts off at every launch. */
     val karaokeEnabled = MutableStateFlow(false)
 
-    /** Karaoke offered at all (Settings, in beta): without it the lyrics view has no mic. */
-    val karaokeFeature = MutableStateFlow(false)
-
-    /** Karaoke's four levels (vocals, drums, bass, other), 1 as recorded and 0 as much out as the stems find. */
-    val karaokeMix = MutableStateFlow(com.avyra.music.ui.player.KaraokeMix())
-
     /** What Karaoke is doing, for the button; written by the playback service. */
     val karaokeStatus = MutableStateFlow(com.avyra.music.ui.player.KaraokeStatus.Off)
     val themeMode = MutableStateFlow(ThemeMode.DARK)
@@ -720,6 +714,14 @@ object AppSettings {
      * happened to be reading the day the setting was written.
      */
     val translationLanguage = MutableStateFlow("")
+
+    /**
+     * Which lyric companion the listener last switched on: "translated",
+     * "romanized" or blank for neither. Kept across songs and launches, so a
+     * listener who reads every song romanized doesn't tap for each one; the
+     * lyric toggles turn it off again.
+     */
+    val lyricsAlternate = MutableStateFlow("")
 
     /**
      * Plays a looping video behind the cover art on the player when one is
@@ -1327,12 +1329,6 @@ object AppSettings {
         soundBoost.value = prefs.getInt(KEY_SOUND_BOOST, 0).coerceIn(0, SOUND_MAX)
         surroundLevel.value = prefs.getInt(KEY_SURROUND_LEVEL, DEFAULT_SURROUND_LEVEL).coerceIn(1, SOUND_MAX)
         playbackSpeed.value = prefs.getFloat(KEY_SPEED, 1.0f)
-        karaokeMix.value = com.avyra.music.ui.player.KaraokeMix(
-            vocals = prefs.getFloat(KEY_KARAOKE_LEVEL, 0f).coerceIn(0f, 1f),
-            drums = prefs.getFloat(KEY_KARAOKE_DRUMS, 1f).coerceIn(0f, 1f),
-            bass = prefs.getFloat(KEY_KARAOKE_BASS, 1f).coerceIn(0f, 1f),
-            other = prefs.getFloat(KEY_KARAOKE_OTHER, 1f).coerceIn(0f, 1f),
-        )
         seenOnboarding.value = prefs.getBoolean(KEY_SEEN_ONBOARDING, false)
         themeMode.value = runCatching {
             ThemeMode.valueOf(prefs.getString(KEY_THEME, null) ?: "DARK")
@@ -1374,7 +1370,6 @@ object AppSettings {
         hideHomeVideos.value = prefs.getBoolean(KEY_HIDE_HOME_VIDEOS, false)
         hideTopPicks.value = prefs.getBoolean(KEY_HIDE_TOP_PICKS, false)
         homeSpeedDial.value = prefs.getBoolean(KEY_HOME_SPEED_DIAL, false)
-        karaokeFeature.value = prefs.getBoolean(KEY_KARAOKE_FEATURE, false)
         hideHomeChips.value = prefs.getBoolean(KEY_HIDE_HOME_CHIPS, false)
         hideHomeMoods.value = prefs.getBoolean(KEY_HIDE_HOME_MOODS, false)
         homeLayout.value = prefs.getString(KEY_HOME_LAYOUT, null)
@@ -1398,6 +1393,7 @@ object AppSettings {
             saved.keys().forEach { id -> songLyricsOffsets[id] = saved.optInt(id) }
         }
         translationLanguage.value = prefs.getString(KEY_TRANSLATION_LANGUAGE, "").orEmpty()
+        lyricsAlternate.value = prefs.getString(KEY_LYRICS_ALTERNATE, "").orEmpty()
         if (highPerformanceMode.value) {
             reduceAnimation.value = false
             reduceDynamicBlur.value = false
@@ -1879,18 +1875,6 @@ object AppSettings {
     /** The manual tab's centres from 1.0.9 to 1.1.3. */
     private val SEVEN_BAND_HZ = listOf(60f, 150f, 400f, 1_000f, 2_500f, 6_000f, 14_000f)
 
-    fun setKaraokeLevel(stem: com.avyra.music.ui.player.KaraokeStem, value: Float) {
-        val clamped = value.coerceIn(0f, 1f)
-        karaokeMix.value = karaokeMix.value.with(stem, clamped)
-        val key = when (stem) {
-            com.avyra.music.ui.player.KaraokeStem.Vocals -> KEY_KARAOKE_LEVEL
-            com.avyra.music.ui.player.KaraokeStem.Drums -> KEY_KARAOKE_DRUMS
-            com.avyra.music.ui.player.KaraokeStem.Bass -> KEY_KARAOKE_BASS
-            com.avyra.music.ui.player.KaraokeStem.Other -> KEY_KARAOKE_OTHER
-        }
-        prefs.edit().putFloat(key, clamped).apply()
-    }
-
     fun setPlaybackSpeed(value: Float) {
         playbackSpeed.value = value
         prefs.edit().putFloat(KEY_SPEED, value).apply()
@@ -2003,12 +1987,6 @@ object AppSettings {
     fun setHideHomeVideos(value: Boolean) {
         hideHomeVideos.value = value
         prefs.edit().putBoolean(KEY_HIDE_HOME_VIDEOS, value).apply()
-    }
-
-    fun setKaraokeFeature(value: Boolean) {
-        karaokeFeature.value = value
-        if (!value) karaokeEnabled.value = false
-        prefs.edit().putBoolean(KEY_KARAOKE_FEATURE, value).apply()
     }
 
     fun setHomeSpeedDial(value: Boolean) {
@@ -2132,6 +2110,12 @@ object AppSettings {
     fun setTranslationLanguage(value: String) {
         translationLanguage.value = value
         prefs.edit().putString(KEY_TRANSLATION_LANGUAGE, value).apply()
+    }
+
+    /** See [lyricsAlternate]. */
+    fun setLyricsAlternate(value: String) {
+        lyricsAlternate.value = value
+        prefs.edit().putString(KEY_LYRICS_ALTERNATE, value).apply()
     }
 
 
@@ -2936,10 +2920,6 @@ object AppSettings {
     const val DEFAULT_SURROUND_LEVEL = 6
     private const val KEY_SPEED = "playback_speed"
     private const val KEY_SEEN_ONBOARDING = "seen_onboarding"
-    private const val KEY_KARAOKE_LEVEL = "karaoke_vocal_level"
-    private const val KEY_KARAOKE_DRUMS = "karaoke_drums_level"
-    private const val KEY_KARAOKE_BASS = "karaoke_bass_level"
-    private const val KEY_KARAOKE_OTHER = "karaoke_other_level"
     private const val KEY_THEME = "theme_mode"
     private const val KEY_APP_FONT = "app_font"
     private const val KEY_AUTOPLAY = "autoplay"
@@ -2971,7 +2951,6 @@ object AppSettings {
     private const val KEY_HIDE_HOME_VIDEOS = "hide_home_videos"
     private const val KEY_HIDE_TOP_PICKS = "hide_top_picks"
     private const val KEY_HOME_SPEED_DIAL = "home_speed_dial"
-    private const val KEY_KARAOKE_FEATURE = "karaoke_feature"
     private const val KEY_HIDE_HOME_CHIPS = "hide_home_chips"
     private const val KEY_HOME_LAYOUT = "home_layout"
     private const val KEY_HIDE_HOME_MOODS = "hide_home_moods"
@@ -2986,6 +2965,7 @@ object AppSettings {
     private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
     private const val KEY_SONG_LYRICS_OFFSETS = "song_lyrics_offsets"
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"
+    private const val KEY_LYRICS_ALTERNATE = "lyrics_alternate"
     private const val KEY_ANIMATED_CANVAS = "animated_canvas"
     private const val KEY_DISABLE_ARTIST_VIDEO = "disable_artist_video"
     private const val KEY_CANVAS_OVER_CELLULAR = "canvas_over_cellular"

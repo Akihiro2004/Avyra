@@ -1938,6 +1938,8 @@
     <string name="karaoke_start">Mitsingen: Gesang leiser stellen</string>
     <string name="karaoke_stop">Mitsingen beenden</string>
     <string name="karaoke_preparing">Gesang wird vorbereitet</string>
+    <string name="karaoke_vocals_off">Gesang aus · sing mit</string>
+    <string name="karaoke_vocals_on">Gesang wieder an</string>
     <string name="karaoke_not_on_output">Karaoke kann den Ton dieser Ausgabe nicht ändern</string>
     <string name="karaoke_failed">Karaoke konnte diesen Song nicht lesen</string>
     <string name="karaoke_stem_vocals">Gesang</string>

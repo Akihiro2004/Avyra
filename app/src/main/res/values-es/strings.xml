@@ -1915,6 +1915,8 @@
     <string name="karaoke_start">Cantar: bajar las voces</string>
     <string name="karaoke_stop">Dejar de cantar</string>
     <string name="karaoke_preparing">Preparando las voces</string>
+    <string name="karaoke_vocals_off">Voces desactivadas · canta</string>
+    <string name="karaoke_vocals_on">Voces activadas de nuevo</string>
     <string name="karaoke_not_on_output">El karaoke no puede cambiar el audio en esta salida</string>
     <string name="karaoke_failed">El karaoke no ha podido leer esta canción</string>
     <string name="karaoke_stem_vocals">Voces</string>

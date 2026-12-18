@@ -585,11 +585,20 @@ fun <T : Any> IosMenuPopover(
         val hangsDown = anchorBounds != null && anchorBounds.center.y < height / 2f
         val panelY = if (hangsDown) anchorBounds.top.roundToInt().coerceIn(top, lowest) else lowest
 
+        // Grown out of the button that opened it, wherever the panel had to
+        // be pinned. A panel held to the bottom inset sits well below a "..."
+        // in the lower half, so a fixed corner made it spring out of thin air.
+        val origin = anchorBounds?.let {
+            TransformOrigin(
+                ((it.center.x - panelX) / panel.width).coerceIn(0f, 1f),
+                ((it.center.y - panelY) / panel.height).coerceIn(0f, 1f),
+            )
+        } ?: TransformOrigin(1f, if (hangsDown) 0f else 1f)
         val growth: GraphicsLayerScope.() -> Unit = {
             val p = progress.value
             alpha = (p * 2.5f).coerceIn(0f, 1f)
             if (!reduceMotion) {
-                transformOrigin = TransformOrigin(1f, if (hangsDown) 0f else 1f)
+                transformOrigin = origin
                 val scale = lerp(0.3f, 1f, p)
                 scaleX = scale
                 scaleY = scale

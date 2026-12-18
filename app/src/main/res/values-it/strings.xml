@@ -1882,6 +1882,8 @@
     <string name="karaoke_start">Canta: abbassa la voce</string>
     <string name="karaoke_stop">Smetti di cantare</string>
     <string name="karaoke_preparing">Preparazione della voce</string>
+    <string name="karaoke_vocals_off">Voce disattivata · canta</string>
+    <string name="karaoke_vocals_on">Voce riattivata</string>
     <string name="karaoke_not_on_output">Il karaoke non può modificare l’audio su questa uscita</string>
     <string name="karaoke_failed">Il karaoke non è riuscito a leggere questo brano</string>
     <string name="karaoke_stem_vocals">Voce</string>

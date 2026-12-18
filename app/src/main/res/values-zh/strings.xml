@@ -1908,6 +1908,8 @@
     <string name="karaoke_start">跟唱：调低人声</string>
     <string name="karaoke_stop">停止跟唱</string>
     <string name="karaoke_preparing">正在准备人声</string>
+    <string name="karaoke_vocals_off">人声已关闭 · 一起唱</string>
+    <string name="karaoke_vocals_on">人声已恢复</string>
     <string name="karaoke_not_on_output">卡拉 OK 无法更改此输出的音频</string>
     <string name="karaoke_failed">卡拉 OK 无法读取这首歌</string>
     <string name="karaoke_stem_vocals">人声</string>

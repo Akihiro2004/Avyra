@@ -516,7 +516,7 @@ private const val ARTWORK_SCALE_DURATION_MS = 500
  * where it reads as room rather than as a hole. Past this it stops reading as one
  * group of controls, so the rest goes back to the artwork block.
  */
-private val CONTROL_GAP_SPREAD_MAX = 24.dp
+private val CONTROL_GAP_SPREAD_MAX = 12.dp
 /**
  * The spread [NowPlayingScreen] settled on the last time it was laid out.
  *
@@ -1246,9 +1246,7 @@ fun NowPlayingScreen(
     var lyricsControlsOpen by remember {
         mutableStateOf(restoredPlayerScreen == LastPlayerScreen.LYRICS)
     }
-    val karaokeFeature by PlayerSettings.karaokeFeature.collectAsStateWithLifecycle()
     // Each tap or slide on Karaoke's controls, which restarts the wait before they hide.
-    var lyricsControlsTouches by remember { mutableIntStateOf(0) }
     var queueControlsOpen by remember { mutableStateOf(true) }
     var queuePaneMounted by remember { mutableStateOf(false) }
     LaunchedEffect(queueSelection.active) {
@@ -1527,15 +1525,11 @@ fun NowPlayingScreen(
     // Never while a finger is on the scrubber or the volume bar: those are the
     // two controls that are *being used* while nothing else on screen moves,
     // and timing out underneath them would take the thing away mid-gesture.
-    // Nor while Karaoke's mic is spinning: the wait starts once it is ready, so
-    // the stem sliders are there to be reached when it is. Touching those
-    // restarts it, as scrolling up does.
+    // Nor while Karaoke is getting a song ready: the pill and its caption are what say so.
     val karaokeOn by PlayerSettings.karaokeEnabled.collectAsStateWithLifecycle()
     val karaokeStatus by PlayerSettings.karaokeStatus.collectAsStateWithLifecycle()
     val karaokePreparing = karaokeOn && karaokeStatus == KaraokeStatus.Preparing
-    LaunchedEffect(
-        lyricsOpen, lyricsControlsOpen, scrub.scrubbing, volume.dragging, karaokePreparing, lyricsControlsTouches,
-    ) {
+    LaunchedEffect(lyricsOpen, lyricsControlsOpen, scrub.scrubbing, volume.dragging, karaokePreparing) {
         if (lyricsOpen && lyricsControlsOpen && !scrub.scrubbing && !volume.dragging && !karaokePreparing) {
             delay(LYRICS_CONTROLS_IDLE_MS)
             lyricsControlsOpen = false
@@ -1976,11 +1970,13 @@ fun NowPlayingScreen(
                 modifier = Modifier.fillMaxWidth().height(20.dp),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                OutputCaption(
-                    accountName = accountName,
-                    onOpenOutput = openAudioOutput,
-                    onOpenMembers = openListenTogetherMembers,
-                )
+                KaraokeCaption {
+                    OutputCaption(
+                        accountName = accountName,
+                        onOpenOutput = openAudioOutput,
+                        onOpenMembers = openListenTogetherMembers,
+                    )
+                }
             }
         }
     }
@@ -2725,10 +2721,10 @@ fun NowPlayingScreen(
                                 )
                             },
                             romanizationToggle = {
-                                LyricsToggles(lyricsTranslation, lyrics, karaokeFeature, left = true)
+                                LyricsToggles(lyricsTranslation, lyrics, left = true)
                             },
                             translationToggle = {
-                                LyricsToggles(lyricsTranslation, lyrics, karaokeFeature, left = false)
+                                LyricsToggles(lyricsTranslation, lyrics, left = false)
                             },
                         ) { panelModifier ->
                             LyricsTranslationMotion(
@@ -3421,7 +3417,7 @@ fun NowPlayingScreen(
                             .weight(1f)
                             .widthIn(max = PLAYER_MAX_WIDTH)
                             .fillMaxWidth()
-                            .padding(top = ART_BOX_TOP_PAD, bottom = 18.dp),
+                            .padding(top = ART_BOX_TOP_PAD, bottom = 0.dp),
                     ) {
                         if (spotifyCanvasPresentation && playerDeckSettledOpen &&
                             maxHeight != spotifyCanvasExpandedTopHeight
@@ -3532,8 +3528,10 @@ fun NowPlayingScreen(
                         // the pair sits centred while the queue is closed — in whatever
                         // the controls couldn't take, which on all but the tallest
                         // screens is nothing.
+                        // Leftover height goes above the cover, keeping the title
+                        // close to the controls it belongs with.
                         val groupTop = (maxHeight - fullArt - ART_TITLE_GAP - HEADER_HEIGHT)
-                            .coerceAtLeast(0.dp) / 2
+                            .coerceAtLeast(0.dp)
                         // Functions of the collapse, called at placement and measure
                         // — see [p]. Composition never reads them.
                         fun artSize(): Dp = lerp(fullArt, THUMB_SIZE, p())
@@ -4448,6 +4446,7 @@ fun NowPlayingScreen(
                                         controlsOpen = lyricsControlsOpen,
                                         onRevealControls = { lyricsControlsOpen = true },
                                         onHideControls = { lyricsControlsOpen = false },
+                                        tapToSeek = false,
                                         translationProgress = particleProgress,
                                         onScrollingChange = { lyricsScrolling = it },
                                         canPick = lyricsShareEnabled,
@@ -4459,48 +4458,10 @@ fun NowPlayingScreen(
                                     )
                                 }
 
-                            // Floated over the foot of the lyrics rather than placed in
-                            // the controls below them. In the controls it was a row of
-                            // layout like any other, and the bottom block is measured at
-                            // its natural height — so the button's 34dp came straight
-                            // off the panel above it and the lyrics lost a line. Drawn
-                            // here it costs the panel nothing and still reads as sitting
-                            // on top of the half player, because that is where it is.
-                            //
-                            // Arrives and leaves on the controls' own fade: the panel is
-                            // for reading, and a control parked over the words when
-                            // nobody asked for the controls is one more thing between
-                            // the reader and them.
-                            val translateShown = lyricsPanelVisible && lyricsControlsOpen
-                            val translateFade by animateFloatAsState(
-                                targetValue = if (translateShown) 1f else 0f,
-                                animationSpec = tween(if (translateShown) 220 else 160),
-                                label = "translateFade",
-                            )
-                            if (translateFade > 0.01f && !lyricPicker.picking) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .graphicsLayer { alpha = translateFade },
-                                ) {
-                                    // Not tappable on the way out: a disc at 20%
-                                    // opacity is on its way to gone, not a target.
-                                    LyricsToggles(
-                                        lyricsTranslation, lyrics, karaokeFeature, left = true,
-                                        enabled = translateShown,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .graphicsLayer { alpha = translateFade },
-                                ) {
-                                    LyricsToggles(
-                                        lyricsTranslation, lyrics, karaokeFeature, left = false,
-                                        enabled = translateShown, onKaraokeTouch = { lyricsControlsTouches++ },
-                                    )
-                                }
-                            }
+                            // The romanize, translate and Karaoke buttons used to float
+                            // here, over the last lines. They now sit in the controls'
+                            // status row (below), which shows and hides with the
+                            // controls exactly as they did, without covering words.
                             // The bar arrives and leaves without a transition of its own:
                             // it is an instruction over the words, and one that has to
                             // be legible the instant it is on. Anything that animated
@@ -4697,14 +4658,27 @@ fun NowPlayingScreen(
                         )
                     }
                     if (lyricsOpen) {
-                        LyricsStatusWithChange(
-                            status = lyricsTranslation.status,
-                            onStatusClick = { showLyricsProviders = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .offset(y = 6.dp)
-                                .padding(vertical = 4.dp),
-                        )
+                        // Romanize (and translate, with Karaoke on) | where the
+                        // lyrics came from | translate or the mic: one row, in
+                        // the controls, rather than buttons over the words.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LyricsToggles(lyricsTranslation, lyrics, left = true)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                LyricsStatusWithChange(
+                                    status = lyricsTranslation.status,
+                                    onStatusClick = { showLyricsProviders = true },
+                                )
+                            }
+                            LyricsToggles(lyricsTranslation, lyrics, left = false)
+                        }
                     }
                     }
                     val transitionWindow by PlayerSettings.smartTransitionWindow.collectAsStateWithLifecycle()
@@ -4748,41 +4722,38 @@ fun NowPlayingScreen(
                                 (!spotifyCanvasPresentation || spotifyCanvasControlsOpen || mixing),
                         )
                     }
-                    if (!hideVolumeBar) {
-                        // The transport rides midway between the two blocks it
-                        // separates: the scrubber above it, and the volume bar and
-                        // toggle row below, which sit close enough together to read
-                        // as one. Both of its own gaps take half the spread, so on a
-                        // tall screen it holds the centre rather than drifting up
-                        // under the seek bar.
-                        Spacer(Modifier.height(8.dp + controlSpread / 2))
-                        transport()
-                        Spacer(Modifier.height(12.dp + controlSpread / 2))
-                        VolumeRow(
-                            value = { volume.level.value },
-                            onValueChange = onVolumeChange,
-                            onValueChangeFinished = onVolumeChangeFinished,
-                        )
-                        // The volume slider already has 13dp below its drawn track.
-                        // Balance that invisible inset with the caption gap below the icons.
-                        Spacer(Modifier.height(6.dp))
-                    } else {
-                        // No volume bar: the transport centres itself in the whole run
-                        // between the scrubber and the bottom row instead. The run is
-                        // exactly as tall as with the bar, so the half-player's height
-                        // never depends on the setting — only where the transport sits.
-                        // The scrubber draws its times 9dp above their slot, which
-                        // leaves that much more visible room above; half of it moves
-                        // from the top gap to the bottom one.
-                        val run = 8.dp + 12.dp + 6.dp + controlSpread + VOLUME_ROW_HEIGHT
-                        val lift = SCRUBBER_LABEL_LIFT / 2
-                        Spacer(Modifier.height(run / 2 - lift))
-                        transport()
-                        Spacer(Modifier.height(run / 2 + lift))
-                    }
-
-                    playerActions()
-                    Spacer(Modifier.height(18.dp))
+                    // One docked layout for the player, the lyrics and the queue:
+                    // lyrics | previous, play, next | queue on one line, the output
+                    // under it. No volume bar here; the keys and the Sound sheet
+                    // do volume. The spread goes either side of the transport, so
+                    // a tall screen centres it rather than leaving it under the bar.
+                    Spacer(Modifier.height(10.dp))
+                    PlayerActionRow(
+                        lyricsOpen = lyricsOpen,
+                        queueOpen = queueOpen,
+                        repeatMode = repeatMode,
+                        shuffleEnabled = shuffleEnabled,
+                        autoplayEnabled = autoplayEnabled,
+                        queueRepeatBadgePresence = queueRepeatBadgePresence,
+                        queueAutoplayBadgePresence = queueAutoplayBadgePresence,
+                        onToggleLyrics = toggleLyrics,
+                        onToggleQueue = toggleQueue,
+                        onOpenOutput = openAudioOutput,
+                        onListenTogether = onListenTogether,
+                        onOpenListenTogetherMembers = openListenTogetherMembers,
+                        onOpenSound = { showSound = true },
+                        transport = transport,
+                        caption = {
+                            KaraokeCaption {
+                                OutputCaption(
+                                    accountName = accountName,
+                                    onOpenOutput = openAudioOutput,
+                                    onOpenMembers = openListenTogetherMembers,
+                                )
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(4.dp))
                     }
                     }
                     }

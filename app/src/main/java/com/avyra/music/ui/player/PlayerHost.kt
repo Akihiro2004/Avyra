@@ -349,14 +349,13 @@ interface PlayerSettingsSource {
     val spotifyCanvasAutoHide: StateFlow<Boolean>
     val syncedLyrics: StateFlow<Boolean>
     val translationLanguage: StateFlow<String>
+    /** The lyric companion kept on across songs: "translated", "romanized" or blank. */
+    val lyricsAlternate: StateFlow<String>
+    fun setLyricsAlternate(value: String)
     val versionAlignmentInProgress: StateFlow<Boolean>
 
-    /** Karaoke turned on in Settings (beta): the lyrics view offers it only then. */
-    val karaokeFeature: StateFlow<Boolean>
     /** Karaoke, for this session only (SPEC.md). */
     val karaokeEnabled: StateFlow<Boolean>
-    /** Karaoke's four levels, each 0..1, kept across launches. */
-    val karaokeMix: StateFlow<KaraokeMix>
     val karaokeStatus: StateFlow<KaraokeStatus>
     /** This device can't run Karaoke: too little memory, or timed too slow for it. */
     val karaokeUnsupported: StateFlow<Boolean>
@@ -367,7 +366,6 @@ interface PlayerSettingsSource {
     val songLyricsOffsetMs: StateFlow<Int> get() = noSongOffset
     fun setSongLyricsOffsetMs(value: Int) {}
     fun setKaraokeEnabled(on: Boolean)
-    fun setKaraokeLevel(stem: KaraokeStem, value: Float)
     /** Whether the mix popup is up, so the host lays out [smartMixPreview] for it. */
     fun setMixViewOpen(open: Boolean)
 }

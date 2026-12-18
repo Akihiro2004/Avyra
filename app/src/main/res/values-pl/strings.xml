@@ -1992,6 +1992,8 @@
     <string name="karaoke_start">Śpiewaj: przycisz wokal</string>
     <string name="karaoke_stop">Przestań śpiewać</string>
     <string name="karaoke_preparing">Przygotowywanie wokalu</string>
+    <string name="karaoke_vocals_off">Wokal wyłączony · śpiewaj</string>
+    <string name="karaoke_vocals_on">Wokal z powrotem</string>
     <string name="karaoke_not_on_output">Karaoke nie może zmienić dźwięku na tym wyjściu</string>
     <string name="karaoke_failed">Karaoke nie mogło odczytać tego utworu</string>
     <string name="karaoke_stem_vocals">Wokal</string>

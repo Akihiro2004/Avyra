@@ -904,26 +904,23 @@ class PlaybackService : MediaLibraryService() {
         if (!on) {
             active.setSources(null, null)
             karaokeTrack = null
-            karaokeSongId = null
             karaokeMasks.stop()
             return
         }
         val item = exoPlayer.currentMediaItem
-        if (karaokeSongId == null) karaokeSongId = item?.mediaId
-        active.levels = AppSettings.karaokeMix.value.stemLevels()
-        // Nothing for the next track: Karaoke goes off when it starts (see karaokeSongId),
-        // and its stems are the expensive part of the whole feature.
-        val (current, upcoming) = karaokeMasks.follow(item?.karaokeItem(exoPlayer.duration), null)
+        // The vocals out and everything else as recorded: Karaoke is one switch now.
+        active.levels = com.avyra.music.ui.player.KaraokeMix().stemLevels()
+        // Karaoke stays on from song to song, so the next one is worked on behind this
+        // one (current first) and is ready, or nearly, when it starts.
+        val next = exoPlayer.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET }
+            ?.let { exoPlayer.getMediaItemAt(it) }
+        val (current, upcoming) = karaokeMasks.follow(item?.karaokeItem(exoPlayer.duration), next?.karaokeItem(C.TIME_UNSET))
         karaokeTrack = current
         active.setSources(current, upcoming)
     }
 
-    /**
-     * The song Karaoke was switched on for. Karaoke is a choice made for one song: when a
-     * different one starts, [onTrackBecameCurrent] switches it off rather than carry the
-     * cut on into whatever plays next. The same song again (repeat one) keeps it.
-     */
-    private var karaokeSongId: String? = null
+    /** The song Karaoke has already cut, so [publishKaraoke] shows its loading once a song. */
+    private var karaokeSangSongId: String? = null
 
     /** The sliders in the stem separator's order. */
     private fun com.avyra.music.ui.player.KaraokeMix.stemLevels(): FloatArray =
@@ -947,12 +944,19 @@ class PlaybackService : MediaLibraryService() {
         track?.playheadAt(exoPlayer.currentPosition / 1000.0)
         // A tick or two of grace: the stage only reports once audio has been through it.
         karaokeSilentTicks = if (exoPlayer.isPlaying && !activeKaraoke().running) karaokeSilentTicks + 1 else 0
-        AppSettings.karaokeStatus.value = when {
+        val songId = exoPlayer.currentMediaItem?.mediaId
+        val status = when {
             track?.failed == true -> KaraokeStatus.Failed
             karaokeSilentTicks > 2 -> KaraokeStatus.NotOnThisOutput
-            track?.ready == true && !karaokeMasks.awaitingModel -> KaraokeStatus.Singing
+            track?.ready == true && !karaokeMasks.awaitingModel -> KaraokeStatus.Singing.also { karaokeSangSongId = songId }
+            // Once a song has sung, a stretch the masks haven't reached yet (a seek ahead,
+            // a slow phone) plays as recorded for a moment, without the button going back
+            // to loading. Only a new song shows it again.
+            karaokeSangSongId == songId -> KaraokeStatus.Singing
             else -> KaraokeStatus.Preparing
         }
+        if (AppSettings.karaokeStatus.value != status) Log.i("AvyraKaraoke", "status $status")
+        AppSettings.karaokeStatus.value = status
     }
 
     /** Automix's DSP analyzer — see [com.avyra.music.playback.smart.TrackAnalyzer]. */
@@ -1779,7 +1783,7 @@ class PlaybackService : MediaLibraryService() {
         // Karaoke on and off, its slider, and the lyrics view's word on the track; while
         // on, the masks are kept ahead of the playhead and the button told what is happening.
         scope.launch {
-            combine(AppSettings.karaokeEnabled, AppSettings.karaokeMix) { _, _ -> }.collectLatest {
+            AppSettings.karaokeEnabled.collectLatest {
                 syncKaraoke()
                 while (AppSettings.karaokeEnabled.value) {
                     publishKaraoke()
@@ -4849,10 +4853,7 @@ class PlaybackService : MediaLibraryService() {
         alreadyAudible: Boolean = false,
     ) {
         val exoPlayer = player ?: return
-        // Another song: Karaoke goes off, and [syncKaraoke] below takes the cut out.
-        if (AppSettings.karaokeEnabled.value && karaokeSongId != null && mediaItem?.mediaId != karaokeSongId) {
-            AppSettings.karaokeEnabled.value = false
-        }
+        // Karaoke carries on into the new song: [syncKaraoke] points it there.
         syncKaraoke()
         syncBoundedContextCursor(exoPlayer, mediaItem)
         if (boundedContextWindow != null && !ListenTogether.state.value.inParty) {

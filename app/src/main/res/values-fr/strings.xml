@@ -1944,6 +1944,8 @@
     <string name="karaoke_start">Chanter : baisser la voix</string>
     <string name="karaoke_stop">Arrêter de chanter</string>
     <string name="karaoke_preparing">Préparation des voix</string>
+    <string name="karaoke_vocals_off">Voix coupée · chantez</string>
+    <string name="karaoke_vocals_on">Voix rétablie</string>
     <string name="karaoke_not_on_output">Le karaoké ne peut pas modifier le son sur cette sortie</string>
     <string name="karaoke_failed">Le karaoké n’a pas pu lire ce morceau</string>
     <string name="karaoke_stem_vocals">Voix</string>

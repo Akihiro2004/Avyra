@@ -48,14 +48,16 @@ private const val TAP_SLOP_FACTOR = 2.5f
 internal fun Modifier.revealLyricsControlsOnTap(
     enabled: Boolean,
     onReveal: () -> Unit,
+    /** The whole panel rather than its lower half: the phone's lyrics screen. */
+    anywhere: Boolean = false,
 ): Modifier {
     val currentOnReveal = rememberUpdatedState(onReveal)
-    return pointerInput(enabled) {
+    return pointerInput(enabled, anywhere) {
         if (!enabled) return@pointerInput
         val tapSlop = viewConfiguration.touchSlop * TAP_SLOP_FACTOR
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            if (down.position.y < size.height / 2f) return@awaitEachGesture
+            if (!anywhere && down.position.y < size.height / 2f) return@awaitEachGesture
             if (down.type == PointerType.Mouse) {
                 var claimed = down.isConsumed
                 do {

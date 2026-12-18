@@ -1984,6 +1984,8 @@
     <string name="karaoke_start">Петь вместе: приглушить вокал</string>
     <string name="karaoke_stop">Перестать петь</string>
     <string name="karaoke_preparing">Подготовка вокала</string>
+    <string name="karaoke_vocals_off">Вокал выключен · пойте</string>
+    <string name="karaoke_vocals_on">Вокал снова включён</string>
     <string name="karaoke_not_on_output">Караоке не может изменить звук на этом выходе</string>
     <string name="karaoke_failed">Караоке не удалось прочитать эту песню</string>
     <string name="karaoke_stem_vocals">Вокал</string>

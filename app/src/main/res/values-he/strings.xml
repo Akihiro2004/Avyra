@@ -1949,6 +1949,8 @@
     <string name="karaoke_start">לשיר יחד: הנמכת השירה</string>
     <string name="karaoke_stop">הפסקת השירה</string>
     <string name="karaoke_preparing">מכין את השירה</string>
+    <string name="karaoke_vocals_off">השירה כבויה · שירו איתנו</string>
+    <string name="karaoke_vocals_on">השירה חזרה</string>
     <string name="karaoke_not_on_output">קריוקי לא יכול לשנות את השמע ביציאה הזו</string>
     <string name="karaoke_failed">קריוקי לא הצליח לקרוא את השיר הזה</string>
     <string name="karaoke_stem_vocals">שירה</string>

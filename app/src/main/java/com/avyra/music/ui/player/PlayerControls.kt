@@ -268,8 +268,16 @@ internal fun PlayerScrubber(
             modifier = Modifier
                 .fillMaxWidth()
                 // The slider's touch target extends well past the drawn bar,
-                // so pull the labels back up under it.
-                .offset(y = -SCRUBBER_LABEL_LIFT),
+                // so pull the labels back up under it, and give back the room
+                // they leave below, which otherwise read as a hole above the
+                // transport.
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val lift = SCRUBBER_LABEL_LIFT.roundToPx()
+                    layout(placeable.width, (placeable.height - lift).coerceAtLeast(0)) {
+                        placeable.place(0, -lift)
+                    }
+                },
         ) {
             // Dodged like the bottom row's glyphs — see [SCRUBBER_LABELS_DODGED].
             val chrome = LocalPlayerChrome.current
@@ -667,8 +675,8 @@ internal fun TransportRow(
     compact: Boolean = false,
     animationsActive: Boolean = true,
 ) {
-    val playSize = if (compact) 58.dp else 74.dp
-    val playTouch = if (compact) 76.dp else 92.dp
+    val playSize = if (compact) 58.dp else PLAYER_PLAY_SIZE
+    val playTouch = if (compact) 76.dp else PLAYER_PLAY_TOUCH
     val skipSize = if (compact) 44.dp else PLAYER_SKIP_ICON_SIZE
     val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
     val previousMotion = rememberPlayerSkipMotion(active = animationsActive, reduceMotion = reduceAnimation)
@@ -706,7 +714,7 @@ internal fun TransportRow(
                 CircularProgressIndicator(
                     color = Color.White,
                     strokeWidth = 3.dp,
-                    modifier = Modifier.size(if (compact) 30.dp else 38.dp),
+                    modifier = Modifier.size(if (compact) 30.dp else 32.dp),
                 )
             }
         } else {
@@ -801,6 +809,13 @@ internal fun PlayerActionRow(
     onOpenListenTogetherMembers: () -> Unit,
     /** Opens the Sound sheet — the equaliser, profiles and effects. */
     onOpenSound: () -> Unit = {},
+    /**
+     * The portrait player's docked layout: given, lyrics and the queue flank
+     * this transport on one line, and the output pill sits under it at the
+     * start, beside [caption]. Null keeps the three-across row landscape uses.
+     */
+    transport: (@Composable () -> Unit)? = null,
+    caption: (@Composable () -> Unit)? = null,
 ) {
     val showPartyButton by PlayerSettings.showListenTogetherButton.collectAsStateWithLifecycle()
     val inParty = rememberPartyBadge().inParty
@@ -822,14 +837,11 @@ internal fun PlayerActionRow(
             label = "actionRowCompact",
         )
         Box(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = edgeInset),
+            modifier = if (transport == null) Modifier.fillMaxWidth().padding(horizontal = edgeInset) else Modifier,
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .offset { IntOffset((closeIn.toPx() * compactness.value).roundToInt(), 0) },
-            ) {
+            val lyricsButton: @Composable (Modifier) -> Unit = { modifier ->
+            Box(modifier) {
                 BottomGlyph(
                     icon = AvyraIcons.LyricsQuote,
                     contentDescription = stringResource(if (lyricsOpen) R.string.close_lyrics else R.string.open_lyrics),
@@ -840,12 +852,15 @@ internal fun PlayerActionRow(
                     vibrant = true,
                 )
             }
-            OutputPartyPill(
-                onOutput = onOpenOutput,
-                onParty = onListenTogether,
-                onOpenMembers = onOpenListenTogetherMembers,
-                onSound = onOpenSound,
-            )
+            }
+            val pill: @Composable () -> Unit = {
+                OutputPartyPill(
+                    onOutput = onOpenOutput,
+                    onParty = onListenTogether,
+                    onOpenMembers = onOpenListenTogetherMembers,
+                    onSound = onOpenSound,
+                )
+            }
             val (badgeIcon, badgeStatus) = when {
                 repeatMode == RepeatModes.ONE -> AvyraIcons.QueueRepeatOne to R.string.repeat_one
                 shuffleEnabled -> AvyraIcons.QueueShuffle to R.string.shuffle_on
@@ -862,10 +877,9 @@ internal fun PlayerActionRow(
                 badgeStatus?.let { stringResource(it) },
                 if (autoplayEnabled) stringResource(R.string.autoplay_on) else null,
             ).joinToString(", ").takeIf { it.isNotEmpty() && !queueOpen }
+            val queueButton: @Composable (Modifier) -> Unit = { modifier ->
             Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .offset { IntOffset(-(closeIn.toPx() * compactness.value).roundToInt(), 0) }
+                modifier
                     .then(if (badgeIcon != null) Modifier.queueRepeatDisc(queueRepeatBadgePresence) else Modifier)
                     .then(if (autoplayEnabled) Modifier.queueRepeatDisc(queueAutoplayBadgePresence, bottom = true) else Modifier)
                     .then(
@@ -903,9 +917,45 @@ internal fun PlayerActionRow(
                     )
                 }
             }
+            }
+            if (transport == null) {
+                lyricsButton(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .offset { IntOffset((closeIn.toPx() * compactness.value).roundToInt(), 0) },
+                )
+                pill()
+                queueButton(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .offset { IntOffset(-(closeIn.toPx() * compactness.value).roundToInt(), 0) },
+                )
+            }
+        if (transport != null) {
+            // Spotify's rhythm in Avyra's glyphs: the two views flank the
+            // transport, the output sits quietly underneath.
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    lyricsButton(Modifier)
+                    Box(Modifier.weight(1f)) { transport() }
+                    queueButton(Modifier)
+                }
+                Spacer(Modifier.height(DOCKED_ROW_GAP))
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    pill()
+                    if (caption != null) {
+                        Spacer(Modifier.height(8.dp))
+                        caption()
+                    }
+                }
+            }
+        }
         }
     }
 }
+
+/** Between the docked transport line and the output line under it. */
+private val DOCKED_ROW_GAP = 20.dp
 
 @Composable
 internal fun rememberQueueRepeatBadgePresence(queueOpen: Boolean, repeatMode: Int, shuffleEnabled: Boolean): State<Float> {
@@ -1154,7 +1204,7 @@ private const val SCRUBBER_LABELS_DODGED = true
 /** The volume bar's two speakers, drawn as the bottom row's glyphs are. */
 @Composable
 @ReadOnlyComposable
-private fun brightRowInk(): Color = when {
+internal fun brightRowInk(): Color = when {
     !BOTTOM_ROW_BRIGHT -> VibrantChromeInk
     LocalChromeSoftened.current -> SoftenedChromeInk
     else -> BrightChromeInk
@@ -1474,8 +1524,16 @@ private fun TransportGlyph(
     }
 }
 
-/** The skip glyphs' width, and their touch box, beside the larger play button. */
-private val PLAYER_SKIP_ICON_SIZE = 53.dp
+/**
+ * The play button (its brand disc is 12dp wider) and its touch box. It was
+ * 74dp, a disc a fifth of the screen wide that outweighed the song itself; the
+ * same smaller size serves the player, the lyrics and the queue alike.
+ */
+private val PLAYER_PLAY_SIZE = 50.dp
+private val PLAYER_PLAY_TOUCH = 64.dp
+
+/** The skip glyphs' width beside the play button; their touch box stays 53dp. */
+private val PLAYER_SKIP_ICON_SIZE = 42.dp
 private val PLAYER_SKIP_TOUCH_SIZE = 53.dp
 
 /** Draw-only diameter shared by expanded playback controls; hit targets stay unchanged. */
@@ -1622,6 +1680,9 @@ private fun OutputPartyPill(
             onClick = onOutput,
             vibrant = true,
         )
+        PillDivider()
+        // Karaoke between them: one tap takes the vocals out, from song to song.
+        KaraokeSegment(width = PILL_SEGMENT_WIDTH, height = BOTTOM_ACTION_SIZE)
         PillDivider()
         PillSegment(
             icon = Icons.Rounded.GraphicEq,
@@ -1821,6 +1882,8 @@ internal fun OutputCaption(
     onOpenOutput: () -> Unit,
     /** Who's in it, before the settings page — see [ListenTogetherMembersSheet]. */
     onOpenMembers: () -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth(0.65f),
+    textAlign: TextAlign = TextAlign.Center,
 ) {
     val badge = rememberPartyBadge()
     val outputName = rememberAudioOutputName(accountName)
@@ -1834,8 +1897,7 @@ internal fun OutputCaption(
     val jamName = badge.hostFirstName
         ?.let { stringResource(R.string.listen_together_jam, it) }
         ?: stringResource(R.string.listen_together_jam_unnamed)
-    val captionModifier = Modifier
-        .fillMaxWidth(0.65f)
+    val captionModifier = modifier
         .additiveChrome(LocalPlayerChrome.current)
         .clickable { if (badge.inParty) onOpenMembers() else onOpenOutput() }
     if (!badge.inParty && (outputFormat.bitPerfect || outputFormat.dacLimited)) {
@@ -1844,7 +1906,7 @@ internal fun OutputCaption(
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
+                textAlign = textAlign,
             ),
             modifier = captionModifier,
         )
@@ -1855,7 +1917,7 @@ internal fun OutputCaption(
             color = chromeWhite(0.55f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
+            textAlign = textAlign,
             modifier = captionModifier,
         )
     }

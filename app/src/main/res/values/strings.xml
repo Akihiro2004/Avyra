@@ -1850,6 +1850,8 @@
     <string name="karaoke_start">Sing along: turn the vocals down</string>
     <string name="karaoke_stop">Stop singing along</string>
     <string name="karaoke_preparing">Getting the vocals ready</string>
+    <string name="karaoke_vocals_off">Vocals off · sing along</string>
+    <string name="karaoke_vocals_on">Vocals back on</string>
     <string name="karaoke_not_on_output">Karaoke can’t change audio on this output</string>
     <string name="karaoke_failed">Karaoke couldn’t read this song</string>
     <string name="karaoke_stem_vocals">Vocals</string>

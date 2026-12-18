@@ -920,28 +920,6 @@ fun SettingsScreen(
                     }
                 }
             }
-            // Karaoke is opt-in while in beta: it works every song out on the phone as it
-            // plays, which only a fast one keeps up with, and it runs hot doing it. Turning
-            // it on says so first; turning it off needs no warning.
-            val karaokeTitle = stringResource(R.string.karaoke_setting)
-            row(karaokeTitle, "karaoke", "sing", "stems", "vocals", "beta") {
-                val karaokeFeature by AppSettings.karaokeFeature.collectAsStateWithLifecycle()
-                val karaokeUnsupported by com.avyra.music.playback.karaoke.KaraokeDevice.unsupported
-                    .collectAsStateWithLifecycle()
-                val setKaraoke = { on: Boolean ->
-                    if (on) KaraokeAlert.asking = true else AppSettings.setKaraokeFeature(false)
-                }
-                SettingsRow(
-                    icon = SfIcons.MusicMicrophone,
-                    title = karaokeTitle,
-                    badge = stringResource(R.string.beta),
-                    subtitle = stringResource(
-                        if (karaokeUnsupported) R.string.karaoke_setting_unsupported else R.string.karaoke_setting_subtitle,
-                    ),
-                    trailing = { IosSwitch(checked = karaokeFeature, onCheckedChange = setKaraoke) },
-                    onClick = { setKaraoke(!karaokeFeature) },
-                )
-            }
             // Avyra: no model row. Automix's models ship in the APK and are
             // unpacked by themselves when Automix is on; Karaoke's stem
             // separator is fetched by itself the first time Karaoke is switched
