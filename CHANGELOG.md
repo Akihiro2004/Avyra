@@ -4,7 +4,11 @@ This file records user-facing changes. Development details still live in the Git
 
 ## 1.1.18
 
-A new sidebar and a mini player in the tray on Windows and Mac, plus cleaner romanized lyrics.
+Avyra now runs on Linux too. Plus a new sidebar and a player in the tray on Windows and Mac, lyrics that load much faster there, and cleaner romanized lyrics.
+
+### New
+
+- **Avyra for Linux.** The desktop app now comes for Linux as well, with everything Windows and Mac have: the new sidebar, lyrics, Listen Together and more. Pick the AppImage for most distros or the `.deb` for Ubuntu and Debian (see Downloads).
 
 ### New on Windows and Mac
 
@@ -21,6 +25,8 @@ A new sidebar and a mini player in the tray on Windows and Mac, plus cleaner rom
 
 ### Fixed
 
+- **Lyrics load fast on Windows and Mac.** With romanization on, lyrics could sit on grey loading bars for a long time, because each line's romanization was blocked and retried one by one. Lines are now romanized several at a time, and a line already done is never asked for again.
+- **The tray player opens cleanly.** Right-clicking the tray icon no longer makes the player flicker before it settles.
 - **The equaliser works with AutoMix off.** Avyra Sound (equaliser and effects) only reached the music while AutoMix was on; now it always does.
 - **No more boxes in romanized lyrics.** On the phone, romanized lines showed a small box at the start and end. They're gone, including on songs you romanized before.
 - **Listen Together lines up.** On the full Listen Together page, People now sits level with Playing.
@@ -30,7 +36,8 @@ A new sidebar and a mini player in the tray on Windows and Mac, plus cleaner rom
 ### Downloads
 
 - **Windows:** `Avyra-Setup-1.1.18.exe`. Avyra 1.1.14 and later for Windows update themselves from Settings → Updates.
-- **Mac:** `Avyra-Setup-1.1.18-mac-arm64.dmg` (Apple silicon) or `Avyra-Setup-1.1.18-mac-x64.dmg` (Intel). They're added to the release a few minutes after it's published. Avyra isn't signed with an Apple Developer ID yet, so the first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
+- **Mac:** `Avyra-Setup-1.1.18-mac-arm64.dmg` (Apple silicon) or `Avyra-Setup-1.1.18-mac-x64.dmg` (Intel). Avyra isn't signed with an Apple Developer ID yet, so the first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
+- **Linux:** `Avyra-1.1.18-linux-x86_64.AppImage` runs on most distros: make it executable (`chmod +x`) and open it. On Ubuntu or Debian, `Avyra-1.1.18-linux-amd64.deb` installs Avyra with a menu entry (`sudo apt install ./Avyra-1.1.18-linux-amd64.deb`). Linux doesn't update itself yet: download each new version from here.
 - **Phone:** `app-prod-release.apk`.
 - **Android TV:** `AvyraTV-1.1.18-universal.apk`, or the build for your TV's processor.
 

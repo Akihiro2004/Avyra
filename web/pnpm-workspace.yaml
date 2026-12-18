@@ -20,3 +20,5 @@ allowBuilds:
   # Avyra: downloads the Electron binary that `electron .` (pnpm start / dev) runs.
   electron: true
   electron-winstaller: false
+patchedDependencies:
+  '@uimaxbai/am-lyrics@1.10.0': patches/@uimaxbai__am-lyrics@1.10.0.patch

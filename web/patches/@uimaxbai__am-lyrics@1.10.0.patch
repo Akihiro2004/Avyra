@@ -1,0 +1,104 @@
+diff --git a/dist/src/am-lyrics.js b/dist/src/am-lyrics.js
+index 61b6a681e183a4a8a88047b7142efcb6cd612584..90035353c20dd3f4f3ecf6ab9c851fdfd8b5b75b 100644
+--- a/dist/src/am-lyrics.js
++++ b/dist/src/am-lyrics.js
+@@ -412,6 +412,9 @@ const CONFIG = {
+ /**
+  * Service for translating and romanizing text using Google Translate (unofficial API)
+  */
++/** Avyra: romanizations already fetched this session, and the requests in flight (at most 6). */
++const ROMANIZED = new Map();
++const ROMANIZE_SLOTS = { active: 0, max: 6, queue: [] };
+ class GoogleService {
+   static delay(ms) {
+     return new Promise(resolve => {
+@@ -582,44 +585,56 @@ class GoogleService {
+     if (GoogleService.isPurelyLatinScript(contextText)) {
+       return texts;
+     }
+-    const romanizedTexts = [];
++    // Avyra: a few lines at a time, and each line once per session. One by one,
++    // a song's worth of requests (and their back-offs) held the lyrics for many seconds.
++    return Promise.all(texts.map(text => !text || GoogleService.isPurelyLatinScript(text) ? text : GoogleService.romanizeOne(text)));
++  }
++  static romanizeOne(text) {
++    let pending = ROMANIZED.get(text);
++    if (!pending) {
++      pending = GoogleService.limited(() => GoogleService.romanizeRequest(text)).then(romanized => {
++        if (romanized === text) ROMANIZED.delete(text);
++        return romanized;
++      });
++      ROMANIZED.set(text, pending);
++    }
++    return pending;
++  }
++  static limited(task) {
++    return new Promise((resolve, reject) => {
++      const run = () => {
++        ROMANIZE_SLOTS.active += 1;
++        task().then(resolve, reject).finally(() => {
++          ROMANIZE_SLOTS.active -= 1;
++          ROMANIZE_SLOTS.queue.shift()?.();
++        });
++      };
++      if (ROMANIZE_SLOTS.active < ROMANIZE_SLOTS.max) run();
++      else ROMANIZE_SLOTS.queue.push(run);
++    });
++  }
++  static async romanizeRequest(text) {
++    let lastError = null;
+     /* eslint-disable no-await-in-loop */
+-    for (const text of texts) {
+-      if (!text || GoogleService.isPurelyLatinScript(text)) {
+-        romanizedTexts.push(text);
+-      } else {
+-        let attempt = 0;
+-        let success = false;
+-        let lastError = null;
+-        while (attempt < CONFIG.GOOGLE.MAX_RETRIES && !success) {
+-          try {
+-            const romanizeUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=rm&q=${encodeURIComponent(text)}`;
+-            const response = await GoogleService.fetchWithTimeout(romanizeUrl);
+-            const data = await response.json();
+-            // Response format is [[["...","...","...","romanization"]],...]
+-            // or [null, ...] for English/Latin input where no romanization is needed
+-            const romanized = data?.[0]?.[0]?.[3] || text;
+-            romanizedTexts.push(romanized);
+-            success = true;
+-          } catch (error) {
+-            lastError = error;
+-            // eslint-disable-next-line no-console
+-            console.warn(`GoogleService: Error romanizing text "${text}" (attempt ${attempt + 1}/${CONFIG.GOOGLE.MAX_RETRIES}):`, error);
+-            attempt += 1;
+-            if (attempt < CONFIG.GOOGLE.MAX_RETRIES) {
+-              await GoogleService.delay(CONFIG.GOOGLE.RETRY_DELAY_MS * 2 ** (attempt - 1)); // Exponential backoff
+-            }
+-          }
+-        }
+-        if (!success) {
+-          // eslint-disable-next-line no-console
+-          console.error(`GoogleService: Failed to romanize text "${text}" after ${CONFIG.GOOGLE.MAX_RETRIES} attempts. Last error:`, lastError);
+-          romanizedTexts.push(text); // Fallback to original text
++    for (let attempt = 0; attempt < CONFIG.GOOGLE.MAX_RETRIES; attempt += 1) {
++      try {
++        const romanizeUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=rm&q=${encodeURIComponent(text)}`;
++        const response = await GoogleService.fetchWithTimeout(romanizeUrl);
++        const data = await response.json();
++        // Response format is [[["...","...","...","romanization"]],...]
++        // or [null, ...] for English/Latin input where no romanization is needed
++        return data?.[0]?.[0]?.[3] || text;
++      } catch (error) {
++        lastError = error;
++        if (attempt + 1 < CONFIG.GOOGLE.MAX_RETRIES) {
++          await GoogleService.delay(CONFIG.GOOGLE.RETRY_DELAY_MS * 2 ** attempt); // Exponential backoff
+         }
+       }
+     }
+     /* eslint-enable no-await-in-loop */
+-    return romanizedTexts;
++    // eslint-disable-next-line no-console
++    console.error(`GoogleService: Failed to romanize text "${text}" after ${CONFIG.GOOGLE.MAX_RETRIES} attempts. Last error:`, lastError);
++    return text; // Fallback to original text
+   }
+ }
+ 

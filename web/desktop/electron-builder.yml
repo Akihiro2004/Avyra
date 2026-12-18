@@ -53,6 +53,8 @@ dmg:
   artifactName: Avyra-Setup-${version}-mac-${arch}.${ext}
 
 linux:
+  # The package name (@avyra/desktop) isn't a valid program name on Linux.
+  executableName: avyra
   category: AudioVideo;Audio;Player
   maintainer: Avyra contributors
   synopsis: Music player for YouTube Music

@@ -28,6 +28,7 @@
 | **Android TV / Google TV** | `AvyraTV-<version>-universal.apk`, or the build for your TV's processor | In the app |
 | **Windows** | `Avyra-Setup-<version>.exe` | In the app: Settings → Updates |
 | **Mac** | `Avyra-Setup-<version>-mac-arm64.dmg` (Apple silicon) or `-mac-x64.dmg` (Intel) | In the app: Settings → Updates |
+| **Linux** | `Avyra-<version>-linux-x86_64.AppImage` (most distros), or `Avyra-<version>-linux-amd64.deb` (Ubuntu, Debian) | Download each new version from the releases |
 
 Each device is only told about a release that includes its own installer. Every file's SHA-256 is listed in `SHA256SUMS.txt`, and the desktop app checks the hash before it installs an update.
 
