@@ -36,7 +36,10 @@ export function PartyPanel() {
   const state = useParty();
   const navigate = useNavigate();
   const close = useUi((s) => s.closeSidePanel);
-  const openPage = () => navigate('/listen-together');
+  const openPage = () => {
+    close();
+    navigate('/listen-together');
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -143,7 +146,10 @@ function NotInParty() {
           Join
         </PillButton>
       </form>
-      <button className="type-callout text-key hover:underline" onClick={() => navigate('/listen-together')}>
+      <button className="type-callout text-key hover:underline" onClick={() => {
+        useUi.getState().closeSidePanel();
+        navigate('/listen-together');
+      }}>
         More options
       </button>
     </div>

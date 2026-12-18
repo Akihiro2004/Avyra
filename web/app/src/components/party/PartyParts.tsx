@@ -125,7 +125,7 @@ export function AvatarStack({ members, max = 4, size = 22 }: { members: PartyMem
 
 export function connectionOf(state: PartyState): { tone: 'live' | 'busy' | 'off'; text: string } {
   if (state.connection === 'live') {
-    return state.clockSynced ? { tone: 'live', text: `In sync · ${state.roundTripMs} ms` } : { tone: 'busy', text: 'Syncing…' };
+    return state.clockSynced ? { tone: 'live', text: `In sync · ${Math.round(state.roundTripMs)} ms` } : { tone: 'busy', text: 'Syncing…' };
   }
   return state.connection === 'connecting' ? { tone: 'busy', text: 'Reconnecting…' } : { tone: 'off', text: 'Offline' };
 }
@@ -134,10 +134,9 @@ export function StatusPill({ state }: { state: PartyState }) {
   const { tone, text } = connectionOf(state);
   return (
     <span className="inline-flex items-center gap-1.5 rounded-pill bg-quaternary/70 px-2.5 py-[3px] type-caption-2 font-medium text-secondary">
-      <span
-        className={`size-1.5 rounded-full ${tone === 'live' ? 'bg-green' : tone === 'busy' ? 'animate-pulse bg-key' : 'bg-red'}`}
-        aria-hidden="true"
-      />
+      {tone !== 'live' && (
+        <span className={`size-1.5 rounded-full ${tone === 'busy' ? 'animate-pulse bg-key' : 'bg-red'}`} aria-hidden="true" />
+      )}
       {text}
     </span>
   );

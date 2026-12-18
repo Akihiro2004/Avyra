@@ -41,4 +41,12 @@ class TranslationMarkerTest {
         assertEquals(null, LyricsTranslation.splitRomanized("Wǒ ài nǐ yuèliàng", 2))
         assertEquals(listOf("only line"), LyricsTranslation.splitRomanized("only line", 1))
     }
+
+    @Test
+    fun loosePrivateUseCharactersAreDropped() {
+        assertEquals(
+            listOf("datte boku wa hoshidakara", "nante"),
+            LyricsTranslation.splitRomanized("datte boku wa hoshidakara \uE000 0001 \uE001 nante", 2),
+        )
+    }
 }

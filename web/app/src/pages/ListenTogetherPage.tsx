@@ -287,7 +287,7 @@ function InParty() {
       </div>
       {state.error && <p className={errorText}>{state.error}</p>}
 
-      <div className="mt-6 grid gap-6 md:grid-cols-2 md:gap-5">
+      <div className="mt-6 grid gap-6 md:grid-cols-2 md:gap-5 [&>section]:mt-0">
         <Section title="Playing" aside={<button className="hover:text-primary" onClick={openPanel}>Show beside the music</button>}>
           <NowAndNext />
         </Section>

@@ -102,12 +102,15 @@ object LyricsTranslation {
             val digits = index.toString().padStart(4, '0')
             val hit = Regex("(?<!\\d)[\\uE000\\uE001]?$digits[\\uE000\\uE001]?(?!\\d)").find(body, from)
                 ?: return null
-            parts += body.substring(from, hit.range.first).trim()
+            parts += stripMarkers(body.substring(from, hit.range.first))
             from = hit.range.last + 1
         }
-        parts += body.substring(from).trim()
+        parts += stripMarkers(body.substring(from))
         return parts
     }
+
+    /** Google sometimes keeps a marker's private-use characters apart from its digits; they drew as boxes. */
+    internal fun stripMarkers(text: String): String = text.replace(Regex("[\\uE000\\uE001]"), "").trim()
     private val json = Json { ignoreUnknownKeys = true }
     private val diskMutex = Mutex()
     private val memory = object {
@@ -273,7 +276,7 @@ object LyricsTranslation {
         }
         if (cached != null && cached.version == CACHE_VERSION && cached.texts.size == slots.size) {
             return RomanizationResult.Romanized(
-                lines = rebuild(lines, slots, cached.texts),
+                lines = rebuild(lines, slots, cached.texts.map(::stripMarkers)),
                 sourceLanguage = cached.sourceLanguage,
                 fromCache = true,
             )
