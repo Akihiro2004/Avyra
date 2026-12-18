@@ -1,10 +1,12 @@
 import {
   infiniteQueryOptions,
+  MutationObserver,
   queryOptions,
   useInfiniteQuery,
   useMutation,
   useQuery,
   type InfiniteData,
+  type MutationOptions,
 } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import type { DetectedExtension } from '@avyra/shared/bridge';
@@ -203,6 +205,9 @@ export function useLibraryPlaylists() {
 }
 
 const likeKey = (videoId: string) => ['music', 'like', videoId] as const;
+/** The like status outside React (the desktop tray). */
+export const likeQuery = (videoId: string) =>
+  queryOptions({ queryKey: likeKey(videoId), queryFn: () => fetchLikeStatus(videoId), staleTime: 5 * 60_000 });
 
 export function useLikeStatus(videoId: string | null) {
   const signedIn = useSignedIn();
@@ -243,21 +248,33 @@ export function applyRemoteLike(videoId: string, liked: boolean) {
 }
 
 /** Like or unlike, shown at once and put back if YouTube refuses. */
+const setLikedOptions: MutationOptions<
+  Awaited<ReturnType<typeof setTrackLiked>>,
+  Error,
+  { videoId: string; liked: boolean },
+  { previous: LikeStatus | undefined }
+> = {
+  mutationFn: ({ videoId, liked }: { videoId: string; liked: boolean }) => setTrackLiked(videoId, liked),
+  onMutate: ({ videoId, liked }) => {
+    const previous = queryClient.getQueryData<LikeStatus>(likeKey(videoId));
+    queryClient.setQueryData<LikeStatus>(likeKey(videoId), liked ? 'LIKE' : 'INDIFFERENT');
+    announceLike(videoId, liked);
+    return { previous };
+  },
+  onError: (_error, { videoId }, context) => {
+    queryClient.setQueryData(likeKey(videoId), context?.previous);
+    announceLike(videoId, context?.previous === 'LIKE');
+  },
+  onSettled: refreshLikedLists,
+};
+
 export function useSetLiked() {
-  return useMutation({
-    mutationFn: ({ videoId, liked }: { videoId: string; liked: boolean }) => setTrackLiked(videoId, liked),
-    onMutate: ({ videoId, liked }) => {
-      const previous = queryClient.getQueryData<LikeStatus>(likeKey(videoId));
-      queryClient.setQueryData<LikeStatus>(likeKey(videoId), liked ? 'LIKE' : 'INDIFFERENT');
-      announceLike(videoId, liked);
-      return { previous };
-    },
-    onError: (_error, { videoId }, context) => {
-      queryClient.setQueryData(likeKey(videoId), context?.previous);
-      announceLike(videoId, context?.previous === 'LIKE');
-    },
-    onSettled: refreshLikedLists,
-  });
+  return useMutation(setLikedOptions);
+}
+
+/** useSetLiked outside React (the desktop tray). */
+export function setLikedNow(videoId: string, liked: boolean): void {
+  void new MutationObserver(queryClient, setLikedOptions).mutate({ videoId, liked }).catch(() => {});
 }
 
 /** Dislike or take it back, shown at once and put back if YouTube refuses. */

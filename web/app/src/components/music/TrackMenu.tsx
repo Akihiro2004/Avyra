@@ -35,6 +35,7 @@ import {
   MenuQuickAction,
   MenuQuickActions,
   MenuSeparator,
+  useMenuClose,
   type MenuPlacement,
 } from '@/components/Menu';
 import {
@@ -770,6 +771,14 @@ export function TrackMenuItems({
  * or `'outside'` (track rows, cards, and search results), matching Android's
  * SongActionsMenu without "Remove from cache".
  */
+/** The items, closing with the menu's shrink back into the ⋯ button rather than vanishing. */
+function ShrinkingItems(props: Parameters<typeof TrackMenuItems>[0]) {
+  const menuClose = useMenuClose();
+  // Desktop only: the website's menu still closes at once.
+  const shrink = config.desktop ? menuClose : null;
+  return <TrackMenuItems {...props} onClose={shrink ? () => shrink() : props.onClose} />;
+}
+
 export function TrackMenu({
   track,
   className,
@@ -828,7 +837,7 @@ export function TrackMenu({
           label={track.title}
           panelClassName="w-[252px]"
         >
-          <TrackMenuItems track={track} variant={variant} source={source} onClose={close} initialView={initialView} />
+          <ShrinkingItems track={track} variant={variant} source={source} onClose={close} initialView={initialView} />
         </Menu>
       )}
     </>

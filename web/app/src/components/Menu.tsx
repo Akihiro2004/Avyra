@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { config } from '@/config';
 
 export type MenuPlacement = 'above-start' | 'above-end' | 'below-start' | 'below-end';
 
@@ -18,6 +19,11 @@ interface MenuProps {
 }
 
 const MENU_RADIUS = 16;
+
+/** Closes the open menu the way a click outside does: it shrinks back into its button. */
+const MenuCloseContext = createContext<(() => void) | null>(null);
+export const useMenuClose = () => useContext(MenuCloseContext);
+
 
 function originFor(placement: MenuPlacement): string {
   if (placement === 'above-start') return 'bottom left';
@@ -48,6 +54,8 @@ export function Menu({
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const revealAnchorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [closing, setClosing] = useState(false);
+  /** True once the open animation has finished; a later size change is a submenu. */
+  const settled = useRef(false);
 
   // Anchor the menu's corner directly onto the trigger button so the circle expands out of its exact spot.
   const [position] = useState<React.CSSProperties>(() => {
@@ -192,6 +200,7 @@ export function Menu({
       // Release fixed dimensions after settling so submenus can resize.
       settleTimer = setTimeout(() => {
         if (!closingRef.current) {
+          settled.current = true;
           el.style.width = '';
           el.style.height = '';
           el.style.minWidth = '';
@@ -222,6 +231,62 @@ export function Menu({
       anchor.style.transition = prevAnchorTransition;
     };
   }, [anchor]);
+
+  // A submenu (Back, devices, sleep timer...) swaps the content: the panel
+  // morphs from the old size to the new one and the new content fades in.
+  useEffect(() => {
+    const el = panel.current;
+    const inner = content.current;
+    if (!config.desktop || !el || !inner) return;
+    let last: { w: number; h: number } | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      const prev = last;
+      last = { w: width, h: height };
+      if (!prev || !settled.current || closingRef.current) return;
+      if (Math.abs(prev.h - height) < 1 && Math.abs(prev.w - width) < 1) return;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      // The panel's natural size with the new content; it was already laid out
+      // when this runs, so the old size is the new one less the content's change.
+      el.style.transition = 'none';
+      el.style.width = '';
+      el.style.height = '';
+      inner.style.width = '';
+      const to = { w: el.offsetWidth, h: el.offsetHeight };
+      const from = { w: to.w - (width - prev.w), h: to.h - (height - prev.h) };
+      inner.style.width = `${inner.offsetWidth}px`;
+      el.style.overflow = 'hidden';
+      el.style.width = `${from.w}px`;
+      el.style.height = `${from.h}px`;
+      void el.offsetHeight;
+      el.style.transition = 'width 0.42s var(--spring-soft), height 0.42s var(--spring-soft)';
+      el.style.width = `${to.w}px`;
+      el.style.height = `${to.h}px`;
+      inner.animate(
+        [
+          { opacity: 0, transform: 'scale(0.96)' },
+          { opacity: 1, transform: 'scale(1)' },
+        ],
+        { duration: 260, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+      );
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (closingRef.current) return;
+        el.style.transition = 'none';
+        el.style.width = '';
+        el.style.height = '';
+        el.style.overflow = '';
+        inner.style.width = '';
+      }, 440);
+    });
+    observer.observe(inner);
+    return () => {
+      observer.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     panel.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true });
@@ -271,7 +336,7 @@ export function Menu({
         aria-label={label}
       >
         <div ref={content} style={{ transformOrigin: originFor(placement) }}>
-          {children}
+          <MenuCloseContext.Provider value={requestClose}>{children}</MenuCloseContext.Provider>
         </div>
       </div>
     </>,

@@ -9,11 +9,13 @@ import {
   setTrackLiked,
 } from '@/data/music/api';
 import { LIKED_MUSIC_PLAYLIST } from '@/data/music/library';
+import { likeQuery, setLikedNow } from '@/data/music/queries';
 import type { Track } from '@/data/music/types';
 import { desktop, type SavedPlayback } from '@/desktop';
 import { extensionQueryKey } from '@/extension/useExtension';
 import { useYtAuth, ytAuthSnapshot } from '@/extension/useYtAuth';
 import { artistCredits } from '@/lib/artistCredits';
+import { artworkAtPixels } from '@/lib/artwork';
 import { queryClient } from '@/lib/queryClient';
 import type { QueueSource } from '@/playback/queue/timeline';
 import { trackLog } from '@/playback/trackLog';
@@ -404,8 +406,32 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         volume: s.volume,
         muted: s.muted,
         mini: useMiniPlayer.getState().mini,
+        artworkUrl: s.nowPlaying?.artworkUrl ? artworkAtPixels(s.nowPlaying.artworkUrl, 120) : null,
+        canLike: likeable() !== null,
+        liked: likedNow(),
       });
     };
+    // Like, for the tray's popup: signed in and a YouTube song (not an addon row or a local file).
+    const likeable = () => {
+      const id = usePlayer.getState().nowPlaying?.videoId;
+      return id && !id.startsWith('src:') && ytAuthSnapshot().signedIn ? id : null;
+    };
+    const likedNow = () => {
+      const id = likeable();
+      return !!id && queryClient.getQueryData(likeQuery(id).queryKey) === 'LIKE';
+    };
+    const fetchLike = () => {
+      const id = likeable();
+      if (id) void queryClient.prefetchQuery(likeQuery(id));
+    };
+    fetchLike();
+    const unsubLikes = queryClient.getQueryCache().subscribe((event) => {
+      const [scope, kind] = event.query.queryKey as unknown[];
+      if (event.type === 'updated' && ((scope === 'music' && kind === 'like') || (scope === 'yt' && kind === 'auth'))) {
+        if (scope === 'yt') fetchLike();
+        pushThumbar();
+      }
+    });
 
     pushThumbar();
     const unsubPlayer = usePlayer.subscribe((s, prev) => {
@@ -420,8 +446,11 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
         s.shuffle !== prev.shuffle ||
         s.autoplay !== prev.autoplay ||
         s.volume !== prev.volume ||
-        s.muted !== prev.muted
+        s.muted !== prev.muted ||
+        s.nowPlaying?.videoId !== prev.nowPlaying?.videoId ||
+        s.nowPlaying?.artworkUrl !== prev.nowPlaying?.artworkUrl
       ) {
+        if (s.nowPlaying?.videoId !== prev.nowPlaying?.videoId) fetchLike();
         pushThumbar();
       }
     });
@@ -436,6 +465,10 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
       else if (action === 'cycleRepeat') player.cycleRepeat();
       else if (action === 'toggleMute') player.toggleMute();
       else if (action === 'toggleMini') toggleMiniPlayer();
+      else if (action === 'toggleLike') {
+        const id = likeable();
+        if (id) setLikedNow(id, !likedNow());
+      }
       else if (action.startsWith('volume:')) {
         const level = Number(action.slice('volume:'.length));
         if (Number.isFinite(level)) player.setVolume(level);
@@ -447,6 +480,7 @@ export function useDesktopPlaybackSync(onNavigate?: (to: string) => void): void 
     });
 
     return () => {
+      unsubLikes();
       unsubMini();
       unsubPlayer();
       unsubAction();

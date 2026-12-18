@@ -1,4 +1,4 @@
-import { ArrowUpRight, ListMusic, Plus, Settings } from 'lucide-react';
+import { ArrowUpRight, Compass, Ellipsis, ListMusic, Plus, Settings } from 'lucide-react';
 import type { MouseEvent } from 'react';
 import { MdOutlineExtension } from 'react-icons/md';
 import { useLocation, useNavigate } from 'react-router';
@@ -9,6 +9,7 @@ import {
   AlbumsIcon,
   AllPlaylistsIcon,
   ArtistsIcon,
+  DownloadsNavIcon,
   HomeIcon,
   MadeForYouIcon,
   NewIcon,
@@ -17,12 +18,13 @@ import {
   SongsIcon,
   type NavIconProps,
 } from '@/components/icons/NavIcons';
-import { DownloadIcon } from '@/components/icons/MenuIcons';
 import { FolderClosed as FolderIcon } from 'lucide-react';
 import { hrefFor } from '@/components/music/links';
 import { isQueueSourceCurrent } from '@/components/music/nowPlayingMatch';
 import { PlayingIndicator } from '@/components/music/PlayingIndicator';
 import { config } from '@/config';
+import { byMostPlayed, usePlaylistPlays } from '@/data/music/playlistPlays';
+import { sizedArtwork } from '@/lib/artwork';
 import { desktop } from '@/desktop';
 
 import { LIBRARY_SECTIONS, type LibrarySection } from '@/data/music/library';
@@ -51,34 +53,64 @@ interface NavItem {
   Icon: (props: NavIconProps) => React.ReactNode;
 }
 
-const PRIMARY: NavItem[] = [
-  { to: '/search', label: 'Search', Icon: SearchIcon },
-  { to: '/home', label: 'Home', Icon: HomeIcon },
-  { to: '/new', label: 'New', Icon: NewIcon },
-];
+// A glyph from another set, in the same 24px box (and colour) as Apple's, so every row's label starts at one line.
+const boxed =
+  (Glyph: (props: { size?: number; strokeWidth?: number }) => React.ReactNode, scale: number, strokeWidth?: number) =>
+  ({ size = 24, className }: NavIconProps) => (
+    <span className={className}>
+      <Glyph size={Math.round(size * scale)} strokeWidth={strokeWidth} />
+    </span>
+  );
 
-const LIBRARY_ICONS: Record<Exclude<LibrarySection, 'playlists'>, NavItem['Icon']> = {
-  recent: RecentlyAddedIcon,
-  artists: ArtistsIcon,
-  albums: AlbumsIcon,
-  songs: SongsIcon,
-  'made-for-you': MadeForYouIcon,
-};
+// Apple's glyphs at a size that makes each one 16px across, as Home's is, so no row looks bigger or smaller.
+const evened =
+  (Glyph: NavItem['Icon'], size: number) =>
+  ({ className }: NavIconProps) => (
+    <span className={className}>
+      {/* Centred on the 24px box even when drawn larger than it. */}
+      <Glyph size={size} className="flex-none" style={{ margin: (24 - size) / 2 }} />
+    </span>
+  );
 
-const LIBRARY: NavItem[] = [
-  ...(Object.keys(LIBRARY_ICONS) as (keyof typeof LIBRARY_ICONS)[]).map((section) => ({
-    to: `/library/${section}`,
-    label: LIBRARY_SECTIONS[section].title,
-    Icon: LIBRARY_ICONS[section],
-  })),
-  // Avyra: songs kept on this computer, offline (desktop app).
-  ...(config.desktop
-    ? [
-        { to: '/local', label: 'Local Music', Icon: ({ size = 28 }: NavIconProps) => <FolderIcon size={Math.round(size * 0.72)} /> },
-        { to: '/downloads', label: 'Downloads', Icon: ({ size = 28 }: NavIconProps) => <DownloadIcon size={Math.round(size * 0.78)} /> },
-      ]
-    : []),
-];
+// The desktop app's own sidebar; the website keeps BitChord's.
+const PRIMARY: NavItem[] = config.desktop
+  ? [
+      { to: '/home', label: 'Home', Icon: HomeIcon },
+      { to: '/search', label: 'Explore', Icon: boxed(Compass, 0.8, 1.8) },
+      { to: '/new', label: 'New Releases', Icon: evened(NewIcon, 27) },
+    ]
+  : [
+      { to: '/search', label: 'Search', Icon: SearchIcon },
+      { to: '/home', label: 'Home', Icon: HomeIcon },
+      { to: '/new', label: 'New', Icon: NewIcon },
+    ];
+
+const section = (key: Exclude<LibrarySection, 'playlists'>, Icon: NavItem['Icon']): NavItem => ({
+  to: `/library/${key}`,
+  label: LIBRARY_SECTIONS[key].title,
+  Icon,
+});
+
+const LIBRARY: NavItem[] = config.desktop
+  ? [
+      section('recent', RecentlyAddedIcon),
+      // Artists, Albums and Songs, on one page.
+      { to: '/collection', label: 'Collection', Icon: evened(AlbumsIcon, 23) },
+      section('made-for-you', MadeForYouIcon),
+      // Avyra: songs kept on this computer, offline.
+      { to: '/local', label: 'Local Music', Icon: boxed(FolderIcon, 0.86, 1.9) },
+      { to: '/downloads', label: 'Downloads', Icon: DownloadsNavIcon },
+    ]
+  : [
+      section('recent', RecentlyAddedIcon),
+      section('artists', ArtistsIcon),
+      section('albums', AlbumsIcon),
+      section('songs', SongsIcon),
+      section('made-for-you', MadeForYouIcon),
+    ];
+
+/** Playlists in the desktop sidebar before "Show More"; the website lists them all. */
+const SIDEBAR_PLAYLISTS = config.desktop ? 7 : Infinity;
 
 // A sidebar row; NavLink sets aria-current on the page's own row.
 const item =
@@ -151,7 +183,10 @@ function LibraryNav({ onNavigate, signedIn }: { onNavigate: () => void; signedIn
   const youtube = useLibraryPlaylists();
   const local = useCollections((s) => s.playlists);
   // One list: YouTube Music's playlists with this computer's after Liked Music.
-  const playlists = { data: withLocalPlaylists(youtube.data ?? [], localPlaylistItems(local)) };
+  const plays = usePlaylistPlays((s) => s.plays);
+  const listed = withLocalPlaylists(youtube.data ?? [], localPlaylistItems(local));
+  const all = config.desktop ? byMostPlayed(listed, plays) : listed;
+  const shown = all.slice(0, SIDEBAR_PLAYLISTS);
   const activeSource = usePlayer((s) => (s.nowPlaying ? (s.queue[s.index]?.source ?? null) : null));
   const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering');
   return (
@@ -183,14 +218,18 @@ function LibraryNav({ onNavigate, signedIn }: { onNavigate: () => void; signedIn
             </SectionNavLink>
           </li>
         )}
-        {playlists.data?.map((playlist) => {
+        {shown.map((playlist) => {
           const isCurrent = isQueueSourceCurrent(activeSource, 'playlist', playlist.id);
           return (
             <li key={playlist.id} onContextMenu={openItemMenu(playlist)}>
               <SectionNavLink to={hrefFor(playlist) ?? '/library/playlists'} className={item} onNavigate={onNavigate}>
-                <span className={icon}>
-                  <ListMusic size={17} strokeWidth={1.8} />
-                </span>
+                {config.desktop ? (
+                  <PlaylistCover url={playlist.thumbnail} />
+                ) : (
+                  <span className={icon}>
+                    <ListMusic size={17} strokeWidth={1.8} />
+                  </span>
+                )}
                 <span className={navLabel}>{playlist.title}</span>
                 {isCurrent && (
                   <PlayingIndicator
@@ -203,8 +242,35 @@ function LibraryNav({ onNavigate, signedIn }: { onNavigate: () => void; signedIn
             </li>
           );
         })}
+        {all.length > SIDEBAR_PLAYLISTS && (
+          <li>
+            {/* A row like the playlists above: a cover-sized tile, then the label. */}
+            <SectionNavLink to="/library/playlists" className={`${item} text-secondary! hover:text-primary! aria-[current=page]:bg-transparent! aria-[current=page]:hover:bg-quinary!`} onNavigate={onNavigate}>
+              <span className="grid size-6 flex-none place-items-center rounded-[5px] bg-quinary transition-colors duration-150 group-hover:bg-quaternary">
+                <Ellipsis size={15} strokeWidth={2.4} />
+              </span>
+              <span className={navLabel}>Show More</span>
+            </SectionNavLink>
+          </li>
+        )}
       </ul>
     </>
+  );
+}
+
+/** A playlist's own cover, or the list glyph while it has none. */
+function PlaylistCover({ url }: { url: string | null }) {
+  return url ? (
+    <img
+      src={sizedArtwork(url, 24)}
+      alt=""
+      loading="lazy"
+      className="size-6 flex-none rounded-[5px] object-cover shadow-[0_0_0_0.5px_var(--systemQuaternary)]"
+    />
+  ) : (
+    <span className={icon}>
+      <ListMusic size={17} strokeWidth={1.8} />
+    </span>
   );
 }
 
@@ -292,7 +358,7 @@ export function Sidebar() {
           <LibraryNav onNavigate={close} signedIn={signedIn} />
           {spotifySignedIn && <SpotifyNav onNavigate={close} />}
         </div>
-        <div className="relative z-1 flex flex-col gap-2 px-3 pt-2.5 pb-4">
+        <div className={`relative z-1 flex flex-col gap-2 px-3 pt-2.5 ${config.desktop ? 'pb-2' : 'pb-4'}`}>
           {!config.desktop && (
             <SectionNavLink to="/extension" className={item} onNavigate={close}>
               {/* Chrome's own toolbar glyph for extensions (Material "extension"). */}

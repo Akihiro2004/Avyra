@@ -1,12 +1,11 @@
-import { app, Menu, nativeImage, powerMonitor, Tray, type BrowserWindow } from 'electron';
-import { checkForUpdates } from './updater';
+import { app, BrowserWindow, ipcMain, nativeImage, powerMonitor, screen, Tray, type Rectangle } from 'electron';
 import { join } from 'node:path';
 import { FileStorage } from './storage';
 import { configSet } from './configStore';
 
 /**
  * Avyra sits in the system tray (the menu bar on macOS): a click brings the
- * window back, a right-click controls what's playing. Closing the window can
+ * window back, a right-click opens a small player (tray.html, after BitChord PC's). Closing the window can
  * keep it running there, still playing; on by default, the site's Settings
  * page turns that off (web/app/src/desktop.ts).
  */
@@ -92,12 +91,18 @@ export interface TrayPlayback {
   volume: number;
   muted: boolean;
   mini: boolean;
+  artworkUrl: string | null;
+  /** Signed in and a YouTube song, so Like means something. */
+  canLike: boolean;
+  liked: boolean;
 }
 
 const NOTHING: TrayPlayback = {
   hasTrack: false, playing: false, hasNext: false, shuffle: false, repeat: 'off',
-  title: '', artist: '', volume: 1, muted: false, mini: false,
+  title: '', artist: '', volume: 1, muted: false, mini: false, artworkUrl: null, canLike: false, liked: false,
 };
+
+const httpUrl = (x: unknown) => (typeof x === 'string' && /^https?:\/\//.test(x) ? x.slice(0, 2000) : null);
 
 export function normalizeTrayPlayback(raw: unknown): TrayPlayback {
   if (!raw || typeof raw !== 'object') return NOTHING;
@@ -108,6 +113,7 @@ export function normalizeTrayPlayback(raw: unknown): TrayPlayback {
     hasTrack: !!v.hasTrack, playing: !!v.playing, hasNext: !!v.hasNext, shuffle: !!v.shuffle,
     repeat: v.repeat === 'one' || v.repeat === 'all' ? v.repeat : 'off',
     title: text(v.title), artist: text(v.artist), volume, muted: !!v.muted, mini: !!v.mini,
+    artworkUrl: httpUrl(v.artworkUrl), canLike: !!v.canLike, liked: !!v.canLike && !!v.liked,
   };
 }
 
@@ -118,92 +124,118 @@ export function trayTooltip(p: TrayPlayback): string {
   return lines.length <= 127 ? lines : `${lines.slice(0, 126)}…`;
 }
 
-const VOLUME_STEPS = [1, 0.75, 0.5, 0.25] as const;
+let playback: TrayPlayback = NOTHING;
+let popup: BrowserWindow | null = null;
+let popupShownAt = 0;
+let refreshTray: (() => void) | null = null;
 
-/** The right-click menu: the song, its controls, then the app. Rebuilt as playback changes. */
-export function trayMenuTemplate(
-  p: TrayPlayback,
-  act: (action: string) => void,
-  app: { show: () => void; updates: () => void; quit: () => void },
-): Electron.MenuItemConstructorOptions[] {
-  const song: Electron.MenuItemConstructorOptions[] = p.hasTrack
-    ? [
-        { label: p.title || 'Unknown song', enabled: false },
-        ...(p.artist ? [{ label: p.artist, enabled: false }] : []),
-        { type: 'separator' },
-      ]
-    : [{ label: 'Nothing playing', enabled: false }, { type: 'separator' }];
-  return [
-    ...song,
-    { label: p.playing ? 'Pause' : 'Play', enabled: p.hasTrack, click: () => act('togglePlay') },
-    { label: 'Previous', enabled: p.hasTrack, click: () => act('previous') },
-    { label: 'Next', enabled: p.hasNext, click: () => act('next') },
-    { type: 'separator' },
-    { label: 'Shuffle', type: 'checkbox', checked: p.shuffle, click: () => act('toggleShuffle') },
-    {
-      label: 'Repeat',
-      submenu: (['off', 'all', 'one'] as const).map((mode) => ({
-        label: mode === 'off' ? 'Off' : mode === 'all' ? 'All' : 'One',
-        type: 'radio' as const,
-        checked: p.repeat === mode,
-        click: () => act(`repeat:${mode}`),
-      })),
-    },
-    {
-      label: p.muted ? 'Volume (muted)' : `Volume (${Math.round(p.volume * 100)}%)`,
-      submenu: [
-        { label: 'Mute', type: 'checkbox', checked: p.muted, click: () => act('toggleMute') },
-        { type: 'separator' },
-        ...VOLUME_STEPS.map((level) => ({
-          label: `${level * 100}%`,
-          type: 'radio' as const,
-          checked: !p.muted && Math.abs(p.volume - level) < 0.005,
-          click: () => act(`volume:${level}`),
-        })),
-      ],
-    },
-    { type: 'separator' },
-    { label: 'Mini Player', type: 'checkbox', checked: p.mini, click: () => act('toggleMini') },
-    { label: 'Show Avyra', click: app.show },
-    { label: 'Check for Updates…', click: app.updates },
-    { type: 'separator' },
-    { label: 'Quit Avyra', click: app.quit },
-  ];
+const POPUP_WIDTH = 268;
+let popupHeight = 300;
+
+/** Above or below the icon, whichever way the taskbar is, kept on its screen. */
+export function popupBounds(icon: Rectangle, cursor: { x: number; y: number }, area: Rectangle, width: number, height: number): Rectangle {
+  const known = icon.width > 0 && icon.height > 0;
+  const ax = known ? icon.x + icon.width / 2 : cursor.x;
+  const ay = known ? icon.y + icon.height / 2 : cursor.y;
+  const x = Math.min(area.x + area.width - width - 6, Math.max(area.x + 6, Math.round(ax - width / 2)));
+  const below = ay < area.y + area.height / 2;
+  const y = below ? (known ? icon.y + icon.height : cursor.y) + 8 : (known ? icon.y : cursor.y) - height - 8;
+  return { x, y: Math.min(area.y + area.height - height - 4, Math.max(area.y + 4, Math.round(y))), width, height };
 }
 
-let playback: TrayPlayback = NOTHING;
-let menuFor: (() => void) | null = null;
-
-/** The page's playback changed: the menu and tooltip follow. */
+/** The page's playback changed: the popup and tooltip follow. */
 export function updateTrayPlayback(raw: unknown): void {
   const next = normalizeTrayPlayback(raw);
   if (JSON.stringify(next) === JSON.stringify(playback)) return;
   playback = next;
-  menuFor?.();
+  refreshTray?.();
 }
 
 function buildTray(getWindow: () => BrowserWindow | null, create: () => void): Tray {
   const icon = new Tray(trayImage());
-  const act = (action: string) => {
-    const window = getWindow();
-    if (window && !window.isDestroyed()) window.webContents.send('avyra-playback:thumbar-action', action);
+  const window = () => {
+    const w = getWindow();
+    return w && !w.isDestroyed() ? w : null;
   };
-  const refresh = () => {
+  const visible = () => {
+    const w = window();
+    return !!w && w.isVisible() && !w.isMinimized();
+  };
+  const state = () => ({ ...playback, windowVisible: visible() });
+  const isPopup = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => !!popup && event.sender === popup.webContents;
+
+  refreshTray = () => {
     icon.setToolTip(trayTooltip(playback));
-    icon.setContextMenu(
-      Menu.buildFromTemplate(
-        trayMenuTemplate(playback, act, {
-          show: () => showWindow(getWindow(), create),
-          updates: () => void checkForUpdates(true),
-          quit: () => app.quit(),
-        }),
-      ),
-    );
+    if (popup && !popup.isDestroyed()) popup.webContents.send('avyra-tray:state', state());
   };
-  menuFor = refresh;
-  refresh();
-  // Windows and most Linux trays: a click brings the window back; a right-click opens the menu. (macOS opens the menu.)
-  icon.on('click', () => showWindow(getWindow(), create));
+
+  ipcMain.handle('avyra-tray:get-state', (event) => (isPopup(event) ? state() : null));
+  ipcMain.on('avyra-tray:resize', (event, height: unknown) => {
+    if (!isPopup(event) || typeof height !== 'number' || !Number.isFinite(height)) return;
+    popupHeight = Math.max(120, Math.min(480, Math.round(height)));
+    if (popup?.isVisible()) place();
+    else popup?.setSize(POPUP_WIDTH, popupHeight);
+  });
+  ipcMain.on('avyra-tray:action', (event, action: unknown) => {
+    if (!isPopup(event) || typeof action !== 'string') return;
+    if (action === 'show') {
+      popup?.hide();
+      showWindow(getWindow(), create);
+    } else if (action === 'hide') {
+      popup?.hide();
+      window()?.hide();
+    } else if (action === 'quit') {
+      popup?.hide();
+      app.quit();
+    } else if (action === 'dismiss') {
+      popup?.hide();
+    } else if (['togglePlay', 'previous', 'next', 'toggleShuffle', 'cycleRepeat', 'toggleMute', 'toggleMini', 'toggleLike'].includes(action)) {
+      window()?.webContents.send('avyra-playback:thumbar-action', action);
+    }
+  });
+
+  const ensurePopup = () => {
+    if (popup && !popup.isDestroyed()) return popup;
+    const p = new BrowserWindow({
+      width: POPUP_WIDTH, height: popupHeight, show: false, frame: false, transparent: true,
+      resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      skipTaskbar: true, hasShadow: false, backgroundColor: '#00000000',
+      webPreferences: { preload: join(__dirname, 'trayPreload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    p.setAlwaysOnTop(true, 'pop-up-menu');
+    // A click anywhere else closes it, as a menu would (not the click on the icon that opened it).
+    p.on('blur', () => Date.now() - popupShownAt > 150 && p.hide());
+    p.on('closed', () => (popup = null));
+    void p.loadFile(join(__dirname, 'tray.html'));
+    popup = p;
+    return p;
+  };
+  const place = () => {
+    if (!popup || popup.isDestroyed()) return;
+    const cursor = screen.getCursorScreenPoint();
+    const bounds = icon.getBounds();
+    const area = screen.getDisplayNearestPoint(bounds.width > 0 ? { x: bounds.x, y: bounds.y } : cursor).workArea;
+    popup.setBounds(popupBounds(bounds, cursor, area, POPUP_WIDTH, popupHeight));
+  };
+  const togglePopup = () => {
+    const p = ensurePopup();
+    if (p.isVisible()) return p.hide();
+    refreshTray?.();
+    place();
+    popupShownAt = Date.now();
+    p.show();
+    p.focus();
+  };
+
+  refreshTray();
+  ensurePopup();
+  // Windows and most Linux trays: a click brings the window back, a right-click opens the popup. macOS: a click opens it.
+  icon.on('click', () => {
+    if (process.platform === 'darwin') return togglePopup();
+    popup?.hide();
+    showWindow(getWindow(), create);
+  });
+  icon.on('right-click', togglePopup);
   return icon;
 }
 
