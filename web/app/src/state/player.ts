@@ -646,8 +646,15 @@ function playDeckAudio(audio: HTMLAudioElement): Promise<void> {
 function syncAutomix() {
   const { automix, status } = usePlayer.getState();
   automixDeferred = false;
-  if (!automix || decks?.[active]?.engine.isExclusiveActive()) {
+  // Bit-Perfect plays around Web Audio: no mix, and no Sound either.
+  if (decks?.[active]?.engine.isExclusiveActive()) {
     graph?.dj.stop();
+    return;
+  }
+  if (!automix) {
+    // AutoMix off: no mix loop, but Avyra Sound still needs the music routed through it.
+    graph?.dj.stop();
+    if (useSound.getState().enabled) void ensureAutomix().then((g) => void g?.ctx.resume());
     return;
   }
   // A live AudioContext opened while nothing plays (a startup restore) would open the output device early,

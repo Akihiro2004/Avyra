@@ -1,3 +1,4 @@
+import { config } from '@/config';
 import { PageHeader } from '@/components/PageHeader';
 import { SkeletonBlock, SkeletonLine } from '@/components/Skeleton';
 import { DetailSkeleton } from './DetailSkeleton';
@@ -23,7 +24,7 @@ export function HomeSkeleton() {
 export function NewSkeleton() {
   return (
     <div aria-busy="true">
-      <PageHeader title="New" />
+      <PageHeader title={config.desktop ? 'New Releases' : 'New'} />
       <ShelfSkeleton kind="editorial" title={false} />
       <ShelfSkeleton kind="tracks" />
       <ShelfSkeleton kind="square" />

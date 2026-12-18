@@ -2,6 +2,40 @@
 
 This file records user-facing changes. Development details still live in the Git history.
 
+## 1.1.18
+
+A new sidebar and a mini player in the tray on Windows and Mac, plus cleaner romanized lyrics.
+
+### New on Windows and Mac
+
+- **A player in the tray.** Right-click Avyra's tray icon (menu bar icon on Mac) for a small player: artwork, play/pause, skip, shuffle, repeat, like, mute and the mini player.
+- **Collection.** Artists, Albums and Songs are now one page: liked songs in rows, albums as covers, artists as circles. Each heading opens the full list.
+- **Playlists you play most come first.** The sidebar shows your 7 most played playlists, with their covers; Show More opens the rest. Recent plays count more than old ones.
+
+### Changed on Windows and Mac
+
+- **Home comes first.** Search is now **Explore**, after Home, and New is now **New Releases**.
+- **Neater sidebar.** Every icon is the same size and lines up, and your account sits a little lower.
+- **Menus move.** Opening a part of the ⋯ menu (like Connect to a Device) now resizes the menu smoothly, and picking something shrinks it back into its button.
+- **Quieter like and download buttons.** On the player bar they show their state in the icon alone, without a grey plate.
+
+### Fixed
+
+- **The equaliser works with AutoMix off.** Avyra Sound (equaliser and effects) only reached the music while AutoMix was on; now it always does.
+- **No more boxes in romanized lyrics.** On the phone, romanized lines showed a small box at the start and end. They're gone, including on songs you romanized before.
+- **Listen Together lines up.** On the full Listen Together page, People now sits level with Playing.
+- **A calmer sync badge.** It shows whole milliseconds ("In sync · 34 ms") and no longer has a green dot when everything is in sync.
+- **One Listen Together at a time.** Opening the full Listen Together page from the sidebar now closes the sidebar.
+
+### Downloads
+
+- **Windows:** `Avyra-Setup-1.1.18.exe`. Avyra 1.1.14 and later for Windows update themselves from Settings → Updates.
+- **Mac:** `Avyra-Setup-1.1.18-mac-arm64.dmg` (Apple silicon) or `Avyra-Setup-1.1.18-mac-x64.dmg` (Intel). They're added to the release a few minutes after it's published. Avyra isn't signed with an Apple Developer ID yet, so the first time you open it, macOS stops it: go to System Settings → Privacy & Security, choose **Open Anyway**, then open Avyra again.
+- **Phone:** `app-prod-release.apk`.
+- **Android TV:** `AvyraTV-1.1.18-universal.apk`, or the build for your TV's processor.
+
+Every file's SHA-256 is in `SHA256SUMS.txt`.
+
 ## 1.1.17
 
 Karaoke is one tap on the phone now, and it stays on from song to song.

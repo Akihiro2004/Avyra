@@ -179,6 +179,10 @@ export interface ThumbarState {
   volume: number;
   muted: boolean;
   mini: boolean;
+  /** For the tray's popup. */
+  artworkUrl: string | null;
+  canLike: boolean;
+  liked: boolean;
 }
 
 export interface ListedDownloadFile {

@@ -1,8 +1,11 @@
+import { config } from '@/config';
 import { PageHeader } from '@/components/PageHeader';
 import { Shelves } from '@/components/music/ShelfView';
 import { LoadError, NeedsExtension } from '@/components/music/States';
 import { useExplore, useYouTubeReady } from '@/data/music/queries';
 import { NewSkeleton } from '@/skeletons/PageSkeletons';
+
+const NEW_TITLE = config.desktop ? 'New Releases' : 'New';
 
 /** New: YouTube Music's Explore (new albums and singles, trending, new videos). */
 export default function NewPage() {
@@ -12,7 +15,7 @@ export default function NewPage() {
   if (missing) {
     return (
       <>
-        <PageHeader title="New" />
+        <PageHeader title={NEW_TITLE} />
         <NeedsExtension />
       </>
     );
@@ -20,7 +23,7 @@ export default function NewPage() {
   if (explore.isError) {
     return (
       <>
-        <PageHeader title="New" />
+        <PageHeader title={NEW_TITLE} />
         <LoadError error={explore.error} onRetry={() => void explore.refetch()} />
       </>
     );
@@ -28,7 +31,7 @@ export default function NewPage() {
   if (!explore.data) return <NewSkeleton />;
   return (
     <>
-      <PageHeader title="New" />
+      <PageHeader title={NEW_TITLE} />
       <Shelves shelves={explore.data} />
     </>
   );

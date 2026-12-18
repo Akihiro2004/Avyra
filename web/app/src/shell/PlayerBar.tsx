@@ -1,4 +1,5 @@
-﻿import { useEffect, useRef, useState } from 'react';
+﻿import { config } from '@/config';
+import { useEffect, useRef, useState } from 'react';
 import {
   BackwardIcon,
   ForwardIcon,
@@ -256,7 +257,8 @@ export function PlayerBar() {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setVolumeOpen(false);
           }}
         >
-          <PlayerShortcuts track={track ?? null} className={`${fading} @max-[600px]:hidden`} />
+          {/* Desktop: download and like show their state in the glyph alone, without the pressed plate. */}
+          <PlayerShortcuts track={track ?? null} className={`${config.desktop ? `${actionBase} ${fadeForVolume}` : fading} @max-[600px]:hidden`} />
           {track && <TrackMenu track={track} className={fading} placement="above-end" variant="now-playing" />}
           {/* Always here: the panel itself says whether this track has lyrics, and from where. */}
           <button className={fading} aria-label="Lyrics" aria-pressed={sidePanel === 'lyrics'} onClick={() => toggleSidePanel('lyrics')}>
